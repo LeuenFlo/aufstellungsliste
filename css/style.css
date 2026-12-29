@@ -129,6 +129,8 @@ main { padding-top: 1.25rem; padding-bottom: 4rem; display: grid; gap: 1.25rem; 
 .enden { display: flex; justify-content: space-between; font-size: .8125rem; color: var(--leise); margin-top: .5rem; }
 .fuss { display: flex; flex-wrap: wrap; gap: .35rem 1.4rem; align-items: center; }
 .bank { display: flex; flex-wrap: wrap; gap: .4rem; }
+.aussetzen-titel { font-weight: 650; margin: .5rem 0 .4rem; }
+.meldung .bank button { background: var(--flaeche); color: var(--text); }
 .bank button { padding: .2rem .7rem; min-width: 2.75rem; }
 .ergebnis { display: grid; gap: .8rem; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1000px) {

@@ -273,6 +273,16 @@
     return [...muster];
   }
 
+  /**
+   * Aus welcher Stimme jemand aussetzen müsste, damit die Reihe aufgeht; null, wenn sie aufgeht.
+   * Abwechselnd: Nur mit zwei ungeraden, ungleichen Stimmen gibt es keine Spiegelachse.
+   */
+  function ueberzaehlig(art, nA, nB) {
+    if (nA === nB || !nA || !nB || art === 'ohne') return null;
+    if (art !== 'bloecke' && !(nA % 2 && nB % 2)) return null;
+    return nA > nB ? 'a' : 'b';
+  }
+
   /** Knightfire: Paare gleich grosser Blöcke zu 2, 3 oder 4 Personen. */
   function musterBloecke(nA, nB) {
     const d = nA - nB;
@@ -519,7 +529,7 @@
     return ergebnis;
   }
 
-  const Logik = { istStichwort, leseAenderungen, besetzung, musterWechsel, musterBloecke, zuordnung, optimiere, TOLERANZ };
+  const Logik = { istStichwort, leseAenderungen, besetzung, musterWechsel, ueberzaehlig, musterBloecke, zuordnung, optimiere, TOLERANZ };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logik;
   else global.Logik = Logik;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

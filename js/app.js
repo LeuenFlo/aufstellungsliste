@@ -163,7 +163,7 @@
   }
 
   /** Klick auf eine Person schreibt die Änderung ins Textfeld des Stücks. */
-  function schreibeAenderung(e, name, wahl) {
+  function schreibeAenderung(e, name, wahl, text) {
     const allein = (t) => {
       const r = L.leseAenderungen(t, [...modell.namen, ...e.stueck.stamm.keys(), name]);
       return r.aktionen.length === 1 && !r.fehler.length && r.aktionen[0].name === name && ['a', 'b', 'raus', 'wechsel', 'dabei'].includes(r.aktionen[0].art);
@@ -173,7 +173,23 @@
       const h = !modell.personen.has(name) && e.bes.groessen.get(name);
       teile.push(`${name} ${wahl}${h ? ' ' + h : ''}`);
     }
-    S.setze({ [`aend/${e.id}`]: teile.join(', ') || null });
+    const o = { [`aend/${e.id}`]: teile.join(', ') || null };
+    if (text) aendere(o, text); else S.setze(o);
+  }
+
+  /** Geht es mit den Stimmen nicht auf: antippen, wer aussetzt. */
+  function baueAussetzen(e) {
+    const v = L.ueberzaehlig(e.stueck.art, e.bes.a.length, e.bes.b.length);
+    if (!v && !e.plan.problem) return null;
+    const zuViele = e.stueck.art === 'bloecke' ? Math.abs(e.bes.a.length - e.bes.b.length) : 1;
+    const namen = e.plan.reihe.filter((x) => x.stimme === v).map((x) => x.name);
+    return el('div', { class: 'meldung keindruck' },
+      el('p', {}, e.plan.problem || `${e.bes.a.length} A und ${e.bes.b.length} B: Das geht nicht ganz symmetrisch auf. Setzt jemand aus ${v.toUpperCase()} aus, stimmt es.`),
+      v ? [el('p', { class: 'aussetzen-titel' }, zuViele > 1 ? `Oder ${zuViele} Personen aus Stimme ${v.toUpperCase()} aussetzen lassen. Wer?` : `Wer aus Stimme ${v.toUpperCase()} setzt aus?`),
+        el('div', { class: 'bank' }, namen.map((n) => knopf(n, () => {
+          const frisch = modell.ablauf.find((x) => x.id === e.id);
+          if (frisch) schreibeAenderung(frisch, n, 'raus', `${n} setzt bei ${e.stueck.name} aus.`);
+        }, { 'aria-label': `${n} setzt bei ${e.stueck.name} aus`, 'data-fokus': `aus-${e.id}-${n}` })))] : null);
   }
 
   async function personDialog(e, name) {
@@ -428,7 +444,7 @@
       r.length ? el('div', { class: 'buehne' }, reihe, el('div', { class: 'enden' }, el('span', {}, '← links, gross'), el('span', {}, 'klein, rechts →')))
         : el('div', { class: 'meldung' }, st.stamm.size ? 'Von dieser Besetzung ist niemand anwesend. ' : 'Hier sind noch keine Stimmen eingetragen. ',
           knopf('Stimmen eintragen', () => { stueckOffen = st.id; geheZu('stuecke'); }, { class: 'textknopf' })),
-      p.problem && r.length ? el('p', { class: 'meldung' }, p.problem) : null,
+      r.length ? baueAussetzen(e) : null,
       e.bes.unbekannt.length ? el('p', { class: 'meldung' }, `${e.bes.unbekannt.join(', ')} steht in der Besetzung, fehlt aber in der Personenliste und wird nicht aufgestellt. `,
         knopf('Klären', () => geheZu('personen'), { class: 'textknopf' })) : null,
       el('div', { class: 'fuss leise' },

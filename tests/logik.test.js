@@ -157,3 +157,17 @@ test('Ungleiche Stimmen: die fertige Reihe ist so symmetrisch wie möglich', () 
     });
   }
 });
+
+test('Aussetzen: eine Person weniger macht die abwechselnde Reihe exakt gespiegelt', () => {
+  const gespiegelt = (m) => m === [...m].reverse().join('');
+  for (let a = 1; a <= 16; a++) for (let b = 1; b <= 16; b++) {
+    const v = L.ueberzaehlig('wechsel', a, b);
+    if (a === b) { assert.equal(v, null); continue; }
+    const [x, y] = v ? [a - (v === 'a'), b - (v === 'b')] : [a, b];
+    if (x === y) continue; // geht dann streng abwechselnd auf
+    assert.ok(L.musterWechsel(x, y).every(gespiegelt), `${a}/${b}`);
+  }
+  assert.equal(L.ueberzaehlig('wechsel', 7, 3), 'a');
+  assert.equal(L.ueberzaehlig('bloecke', 8, 9), 'b');
+  assert.equal(L.ueberzaehlig('ohne', 7, 0), null);
+});
