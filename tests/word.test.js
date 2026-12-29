@@ -18,9 +18,10 @@ test('Word: gleiche Reihenfolge lässt die Vorlage stehen, Stimme A blau', () =>
   assert.equal(folge(dok), 'Programm|Eins|Übergang: Solo zwei|Zwei|Übergang: Solo drei|Drei');
   assert.deepEqual([neu, weg], [[], ['Vier']]);
   assert.ok(dok.startsWith('<w:body><w:p>Kopf</w:p>') && dok.endsWith('<w:p>Ende</w:p></w:body>') && dok.includes('SEITE'));
-  assert.equal((dok.match(/<w:tcBorders>|<w:noWrap\/>/g) || []).length, 30);
-  assert.match(dok, /w:fill="8DB3E2"\/><w:noWrap\/>(?:(?!<w:tc>).)*P0</);
-  assert.doesNotMatch(dok, /w:fill="8DB3E2"\/><w:noWrap\/>(?:(?!<w:tc>).)*P1</);
+  assert.equal((dok.match(/<w:noWrap\/>/g) || []).length, 12); // 3 Stücke zu 4 Leuten
+  const farbe = (n) => new RegExp(`<w:rPr><w:b/>(<w:color w:val="1F5FBF"/>)?<w:sz w:val="(\\d+)"/>(?:(?!<w:t>).)*<w:t>${n}<`).exec(dok);
+  assert.ok(farbe('P0')[1] && !farbe('P1')[1]);
+  assert.doesNotMatch(dok, /w:fill="1F5FBF"/);
 });
 test('Word: umstellen, weglassen, wiederholen, ergänzen', () => {
   const alle = ['Eins', 'Zwei', 'Drei', 'Vier', 'Neu'];
@@ -63,7 +64,23 @@ test('Word: eingebaute Vorlage ohne Kontaktangaben, Fusszeile kommt aus den Date
   const v = new Uint8Array(Buffer.from(/'([A-Za-z0-9+/=]+)'/.exec(js)[1], 'base64'));
   const teil = async (b, n) => new TextDecoder().decode(await W.entpacke(W.liesZip(b).find((x) => x.name === n)));
   for (const d of W.liesZip(v).filter((x) => /\.(xml|rels)$/.test(x.name))) assert.doesNotMatch(await teil(v, d.name), /[\w.]+@[\w-]+\.\w|file:\/\/\//, d.name);
-  const text = async (f) => (await teil((await W.erstelle(v, [s('Daschi')], ['Daschi'], f)).bytes, 'word/footer1.xml')).replace(/<[^>]*>/g, '');
+  const text = async (f) => (await teil((await W.erstelle(v, [s('Daschi')], ['Daschi'], { fuss: f })).bytes, 'word/footer1.xml')).replace(/<[^>]*>/g, '');
   assert.match(await text('Max & Co ∙ Ort\n000 ∙ x'), /CLIFFHANGERS ∙ Max &amp; Co ∙ Ort000 ∙ x$/);
   assert.match(await text(undefined), /CLIFFHANGERSwww\.cliffhangers\.ch$/);
+});
+test('Word: gleiche Schriftgrösse in allen Stücken', () => {
+  const { dok } = W.fuelleDokument(DOK, [s('Eins', 3), s('Zwei', 9), s('Drei', 7)], ['Eins', 'Zwei', 'Drei']);
+  assert.equal(new Set([...dok.matchAll(/<w:sz w:val="(\d+)"\/><w:szCs[^>]*><w:lang[^>]*><\/w:rPr><w:t>P/g)].map((x) => x[1])).size, 1);
+});
+test('Word: Teilnehmende auf der ersten Seite, spaltenweise, mit Total', () => {
+  const kopf = `<w:tbl>${zeile(zelle('Teilnehmende', 4))}${zeile(...Array(4).fill(zelle('', 1))).repeat(4)}${zeile(zelle('Total', 1), zelle('', 3))}${zeile(zelle('Danach', 4))}</w:tbl>`;
+  for (const n of [1, 10, 16, 34, 48, 70]) {
+    const namen = Array.from({ length: n }, (_, i) => `T${i}`);
+    const { dok } = W.fuelleDokument(kopf + DOK, [s('Eins')], ['Eins'], namen);
+    const zeilen = dok.slice(0, dok.indexOf('</w:tbl>')).match(/<w:tr>[\s\S]*?<\/w:tr>/g).map((z) => z.match(/<w:tc>[\s\S]*?<\/w:tc>/g).map((c) => c.replace(/<[^>]*>/g, '')));
+    const mitte = zeilen.slice(1, -2);
+    assert.ok(mitte.length >= 4 && mitte.length <= 12);
+    assert.deepEqual([0, 1, 2, 3].flatMap((x) => mitte.map((z) => z[x])).filter(Boolean).join(', ').split(', '), namen);
+    assert.deepEqual(zeilen.slice(-2), [['Total', String(n)], ['Danach']]);
+  }
 });

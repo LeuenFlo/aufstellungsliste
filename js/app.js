@@ -268,7 +268,7 @@
   function ladeVorlage() {
     if (window.WORD_VORLAGE) return Promise.resolve(ausBase64(window.WORD_VORLAGE));
     return new Promise((fertig, fehler) => {
-      const s = el('script', { src: 'vorlage.js?v=8' });
+      const s = el('script', { src: 'vorlage.js?v=9' });
       s.onload = () => (window.WORD_VORLAGE ? fertig(ausBase64(window.WORD_VORLAGE)) : fehler(new Error('Vorlage leer')));
       s.onerror = () => { s.remove(); fehler(new Error('Vorlage nicht geladen')); };
       document.head.append(s);
@@ -298,6 +298,8 @@
   async function wordErstellen() {
     let v;
     try { v = await ladeVorlage(); } catch { toast('Die Word-Vorlage konnte nicht geladen werden. Bist du online?'); return; }
+    // Alle vom Eingabefeld, dazu Gäste, die nur bei einem Stück eingetragen sind.
+    const teilnehmende = [...new Set([...modell.namen.filter(modell.istDa), ...modell.ablauf.flatMap((e) => e.plan.reihe.map((x) => x.name))])].sort(vergleiche);
     const programm = modell.ablauf.map((e) => {
       const ohne = e.stueck.art === 'ohne';
       const paarStart = new Set();
@@ -309,7 +311,7 @@
       };
     });
     try {
-      const r = await W.erstelle(v, programm, [...modell.stuecke.values()].map((s) => s.name), S.daten.get(FUSSZEILE));
+      const r = await W.erstelle(v, programm, [...modell.stuecke.values()].map((s) => s.name), { fuss: S.daten.get(FUSSZEILE), teilnehmende });
       const a = el('a', { href: URL.createObjectURL(new Blob([r.bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })), download: `Showinfo_${new Date().toLocaleDateString('sv-SE')}.docx` });
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);

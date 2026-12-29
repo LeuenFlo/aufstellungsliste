@@ -6,10 +6,10 @@
  */
 (function (global) {
   'use strict';
-  const BLAU = '8DB3E2';
-  // Roter Punkt unter dem Namen für die Mitte; feste Zeilenhöhe, damit die Zeile kaum wächst.
-  const PUNKT = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="160" w:lineRule="exact"/><w:jc w:val="center"/></w:pPr>'
-    + '<w:r><w:rPr><w:color w:val="D92020"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:lang w:val="de-CH"/></w:rPr><w:t>●</w:t></w:r></w:p>';
+  const BLAU = '1F5FBF'; // Schriftfarbe der Stimme A; Stimme B ist schwarz
+  // Zweite Zeile im Kästchen, für die Mitte mit rotem Punkt. Alle Kästchen haben sie, damit die Namen auf gleicher Höhe stehen.
+  const zweiteZeile = (punkt) => '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="160" w:lineRule="exact"/><w:jc w:val="center"/></w:pPr>'
+    + (punkt ? '<w:r><w:rPr><w:color w:val="D92020"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:lang w:val="de-CH"/></w:rPr><w:t>●</w:t></w:r>' : '') + '</w:p>';
   const FUSS = 'word/footer1.xml';
   const DOKUMENT = 'word/document.xml';
   class VorlageFehler extends Error {}
@@ -135,36 +135,58 @@
     return { ...zelle, xml: `<w:tc>${tcPr}<w:p>${pPr}${text ? `<w:r>${rPr}<w:t xml:space="preserve">${xml(text)}</w:t></w:r>` : ''}</w:p></w:tc>` };
   }
 
-  /** Aufstellung als Tabellenzeile; Positionen in Twips, die Spalten folgen in baueTabelle(). */
-  function baueReihe(zeile, stueck, raster) {
+  /** Grösste Schrift (halbe Punkte), mit der ein Name sicher in ein Kästchen dieser Breite passt. */
+  const passendeSchrift = (breite, laenge) => Math.max(10, Math.min(22, Math.floor(((breite / 20 - 2) / (0.8 * laenge)) * 2)));
+  /** Eine Schriftgrösse für alle Stücke; nur ausgeschriebene Namen dürfen kleiner werden. */
+  const gemeinsameSchrift = (programm, ganz) => Math.min(22, ...programm.flatMap((s) => s.reihe.map((x) => passendeSchrift(ganz / s.reihe.length, Math.min(4, x.name.length)))));
+
+  /** Aufstellung als Tabellenzeile mit gleich breiten Kästchen; Positionen in Twips, die Spalten folgen in baueTabelle(). */
+  function baueReihe(zeile, stueck, raster, schrift) {
     const n = stueck.reihe.length;
+    if (!n) return zeile;
     const ganz = raster[raster.length - 1];
-    const eng = n > raster.length - 1;
-    const grenzen = eng
-      ? Array.from({ length: n + 1 }, (_, i) => {
-        const x = Math.round((i * ganz) / n);
-        const nah = raster.find((r) => Math.abs(r - x) < 30);
-        return nah === undefined ? x : nah;
-      })
-      : raster;
-    const zellen = [];
-    for (let i = 0; i < grenzen.length - 1; i++) {
-      const x = stueck.reihe[i];
+    const grenzen = Array.from({ length: n + 1 }, (_, i) => {
+      const x = Math.round((i * ganz) / n);
+      const nah = raster.find((r) => Math.abs(r - x) < 30);
+      return nah === undefined ? x : nah;
+    });
+    const mitPunkt = stueck.reihe.some((x) => x.mitte);
+    const zellen = stueck.reihe.map((x, i) => {
       const breite = grenzen[i + 1] - grenzen[i];
-      // Schrift so verkleinern, dass der Name sicher in das Kästchen passt (halbe Punkte).
-      const sz = x ? Math.max(10, Math.min(24, Math.floor(((breite / 20 - 2) / (0.8 * x.name.length)) * 2))) : 24;
-      zellen.push({
+      const sz = x.name.length > 4 ? Math.min(schrift, passendeSchrift(breite, x.name.length)) : schrift;
+      return {
         vonTwip: grenzen[i], bisTwip: grenzen[i + 1],
         xml: `<w:tc><w:tcPr><w:tcW w:w="${breite}" w:type="dxa"/>`
-          + (x && x.neuesPaar ? '<w:tcBorders><w:left w:val="single" w:sz="24" w:space="0" w:color="000000"/></w:tcBorders>' : '')
-          + (x && x.blau ? `<w:shd w:val="clear" w:color="auto" w:fill="${BLAU}"/>` : '')
+          + (x.neuesPaar ? '<w:tcBorders><w:left w:val="single" w:sz="24" w:space="0" w:color="000000"/></w:tcBorders>' : '')
           + '<w:noWrap/><w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr>'
-          + '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
-          + (x ? `<w:r><w:rPr><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/><w:lang w:val="de-CH"/></w:rPr><w:t>${xml(x.name)}</w:t></w:r>` : '')
-          + '</w:p>' + (x && x.mitte ? PUNKT : '') + '</w:tc>',
-      });
-    }
+          + '<w:p><w:pPr><w:spacing w:before="40" w:after="0"/><w:jc w:val="center"/></w:pPr>'
+          + `<w:r><w:rPr><w:b/>${x.blau ? `<w:color w:val="${BLAU}"/>` : ''}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/><w:lang w:val="de-CH"/></w:rPr><w:t>${xml(x.name)}</w:t></w:r></w:p>`
+          + (mitPunkt ? zweiteZeile(x.mitte) : '') + '</w:tc>',
+      };
+    });
     return { ...zeile, zellen };
+  }
+
+  /** Erste Seite: Teilnehmende spaltenweise eintragen, bei Bedarf mit zusätzlichen Zeilen, und das Total. */
+  function mitTeilnehmenden(dok, namen) {
+    if (!namen || !namen.length) return dok;
+    const zeilen = [...dok.matchAll(/<w:tr[ >][\s\S]*?<\/w:tr>/g)].map((m) => ({ roh: m[0], von: m.index, text: textVon(m[0]) }));
+    const titel = zeilen.findIndex((z) => /^Teilnehmende/i.test(z.text));
+    const total = zeilen.findIndex((z, i) => i > titel && /^Total/i.test(z.text));
+    if (titel < 0 || total <= titel + 1) return dok;
+    const muster = liesZeile(zeilen[titel + 1].roh);
+    const spalten = muster.zellen.length;
+    const hoehe = Math.max(total - titel - 1, Math.min(12, Math.ceil(namen.length / spalten)));
+    const je = Math.ceil(namen.length / (hoehe * spalten)); // nur bei sehr vielen Leuten mehrere pro Feld
+    // Nur so viele Zeilen füllen wie nötig, damit alle Spalten etwa gleich lang sind.
+    const voll = Math.ceil(namen.length / je / spalten);
+    const neu = Array.from({ length: hoehe }, (_, y) => ohneIds(muster.vor) + muster.zellen.map((c, x) => {
+      const i = (x * voll + y) * je;
+      return mitText(muster.zellen[0], y < voll ? namen.slice(i, i + je).join(', ') : '').xml;
+    }).join('') + muster.nach).join('');
+    const t = liesZeile(zeilen[total].roh);
+    const summe = t.vor + t.zellen.map((c, i) => (i === 1 ? mitText(c, String(namen.length)).xml : c.xml)).join('') + t.nach;
+    return dok.slice(0, zeilen[titel + 1].von) + neu + summe + dok.slice(zeilen[total].von + zeilen[total].roh.length);
   }
 
   /** Farblegende hinter den bestehenden Text der Zeile über der Aufstellung setzen. */
@@ -172,10 +194,10 @@
     if (!stueck.legende || !stueck.reihe.length) return zeile;
     const zellen = zeile.zellen.slice();
     const c = zellen[zellen.length - 1];
-    const lauf = (t, blau) => `<w:r><w:rPr>${blau ? `<w:shd w:val="clear" w:color="auto" w:fill="${BLAU}"/>` : ''}<w:lang w:val="de-CH"/></w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`;
+    const lauf = (t, blau) => `<w:r><w:rPr>${blau ? `<w:b/><w:color w:val="${BLAU}"/>` : ''}<w:lang w:val="de-CH"/></w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`;
     const p = c.xml.lastIndexOf('</w:p>');
     const [a, b] = stueck.legende;
-    zellen[zellen.length - 1] = { ...c, xml: c.xml.slice(0, p) + lauf(textVon(c.xml) ? '     ' : '') + lauf(` Blau: ${a} `, true) + lauf(`   Weiss: ${b}`) + (stueck.reihe.some((x) => x.mitte) ? `${lauf('   ')}<w:r><w:rPr><w:color w:val="D92020"/><w:lang w:val="de-CH"/></w:rPr><w:t>●</w:t></w:r>${lauf(' Mitte')}` : '') + c.xml.slice(p) };
+    zellen[zellen.length - 1] = { ...c, xml: c.xml.slice(0, p) + lauf(textVon(c.xml) ? '     ' : '') + lauf(`Blau: ${a}`, true) + lauf(`   Schwarz: ${b}`) + (stueck.reihe.some((x) => x.mitte) ? `${lauf('   ')}<w:r><w:rPr><w:color w:val="D92020"/><w:lang w:val="de-CH"/></w:rPr><w:t>●</w:t></w:r>${lauf(' Mitte')}` : '') + c.xml.slice(p) };
     return { ...zeile, zellen };
   }
 
@@ -199,11 +221,13 @@
   }
 
   /**
-   * @param {string} dok        word/document.xml
+   * @param {string} vorlage    word/document.xml
    * @param {Array} programm    [{name, reihe:[{name, blau, neuesPaar, mitte}], legende:[a,b]|null}] in Spielreihenfolge
    * @param {string[]} bekannt  alle Stücknamen der App; was nur in der Vorlage steht, fällt weg und wird gemeldet
+   * @param {string[]} [teilnehmende]  für die erste Seite
    */
-  function fuelleDokument(dok, programm, bekannt) {
+  function fuelleDokument(vorlage, programm, bekannt, teilnehmende) {
+    const dok = mitTeilnehmenden(vorlage, teilnehmende);
     const stuecke = []; // Textteile und Programmtabellen im Wechsel
     let ende = 0;
     for (const m of dok.matchAll(/<w:tbl>[\s\S]*?<\/w:tbl>/g)) {
@@ -261,10 +285,11 @@
     const kennt = new Set(bekannt.map(norm));
     const weg = bloecke.filter((b) => !benutzt.has(b) && !kennt.has(norm(b.name))).map((b) => b.name);
 
+    const schrift = gemeinsameSchrift(programm, tabellen[0].raster[tabellen[0].raster.length - 1]);
     const zeilenVon = ({ block, stueck }) => {
       const i = block.zeilen.findIndex((z) => z.art === 'reihe');
       if (i < 0) return block.zeilen;
-      return block.zeilen.map((z, j) => (j === i ? baueReihe(z, stueck, block.raster) : j === i - 1 ? mitLegende(z, stueck) : z));
+      return block.zeilen.map((z, j) => (j === i ? baueReihe(z, stueck, block.raster, schrift) : j === i - 1 ? mitLegende(z, stueck) : z));
     };
     // Auf die Tabellen (Seiten) der Vorlage verteilen; ein Übergang bleibt am Ende der vorherigen Seite.
     const jeTabelle = tabellen.map(() => []);
@@ -298,11 +323,11 @@
     return (s.match(/<w:p[ >][\s\S]*?<\/w:p>/g) || []).map((p) => textVon(p).replace(/^CLIFFHANGERS\s*∙?\s*/, '')).filter((t) => t && !t.includes('{{')).join('\n');
   }
 
-  async function erstelle(vorlage, programm, bekannt, fuss) {
+  async function erstelle(vorlage, programm, bekannt, { fuss, teilnehmende } = {}) {
     const dateien = liesZip(vorlage);
     const d = dateien.find((x) => x.name === DOKUMENT);
     if (!d) throw new VorlageFehler('Das ist keine Word-Datei (.docx).');
-    const r = fuelleDokument(new TextDecoder().decode(await entpacke(d)), programm, bekannt);
+    const r = fuelleDokument(new TextDecoder().decode(await entpacke(d)), programm, bekannt, teilnehmende);
     const ersetze = (datei, text) => {
       const daten = new TextEncoder().encode(text);
       Object.assign(datei, { daten, art: 0, roh: daten.length, crc: crc32(daten) });

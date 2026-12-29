@@ -36,7 +36,7 @@ Wird `Code.gs` später geändert: **Bereitstellungen verwalten → Bearbeiten �
 
 4. **Word-Dokument erstellen** lädt die fertige Showinfo herunter. Die Vorlage ist eingebaut, es muss nichts ausgewählt werden.
 
-Im Word ist Stimme A blau und Stimme B weiss. Massgebend ist die Webseite: Stücke und Reihenfolge kommen von dort. Kopf, Perkussion, Dauer und Übergänge kommen aus der Vorlage, gefunden über den Namen des Stücks. Was nur in der Vorlage steht, fällt weg und wird gemeldet.
+Im Word ist die Schrift der Stimme A blau, jene der Stimme B schwarz. Auf der ersten Seite stehen alle Teilnehmenden und das Total. Massgebend ist die Webseite: Stücke und Reihenfolge kommen von dort. Kopf, Perkussion, Dauer und Übergänge kommen aus der Vorlage, gefunden über den Namen des Stücks. Was nur in der Vorlage steht, fällt weg und wird gemeldet.
 
 Die Vorlage liegt öffentlich in `vorlage.js`, ohne Kontaktangaben. Die Kontaktzeile der Fusszeile steht im Google Sheet und wird auf der Webseite unter «Word-Fusszeile» bearbeitet. Neue Vorlage einbauen: `python3 -I werkzeuge/vorlage.py Vorlage.docx`, danach die Versionsnummer `?v=` in `index.html` und `js/app.js` erhöhen.
 
