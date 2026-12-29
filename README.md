@@ -55,7 +55,7 @@ Unter dem Feld steht, wie die Eingabe verstanden wurde. Änderungen gelten nur f
 ## So wird aufgestellt
 
 - **Abwechselnd:** a b a b. Geht es nicht auf, werden die Überzähligen symmetrisch verteilt.
-- **Blöcke (Knightfire):** Blöcke zu 2–4 Personen, je zwei nebeneinander gleich gross. Haben A und B nicht gleich viele Leute, wird das gemeldet.
+- **Blöcke (Knightfire):** Blöcke zu 2–4 Personen, je zwei nebeneinander gleich gross. Haben A und B nicht gleich viele Leute, wird das gemeldet und die Blöcke stehen so symmetrisch wie möglich.
 - **Keine Stimmen (Powerplay):** nur nach Grösse und möglichst wenig umstellen.
 - Alle Stücke werden gemeinsam optimiert. Ein Schritt bis zu einem Platz gilt als Aufrücken, nicht als Umstellen. Wer im Stück davor aussetzt, darf überall einsteigen.
 - Der Regler verschiebt das Gewicht zwischen «wenig umstellen» und «nach Grösse».

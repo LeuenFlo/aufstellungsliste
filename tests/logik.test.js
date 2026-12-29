@@ -125,3 +125,35 @@ test('Stück ohne Stimmen', () => {
   assert.equal(b('P tauscht mit Q'), 'P,Q//false');
   assert.equal(b('S tauscht mit Q'), 'P,S//true');
 });
+
+test('Ungleiche Stimmen: die fertige Reihe ist so symmetrisch wie möglich', () => {
+  const namen = Array.from({ length: 26 }, (_, i) => `P${i}`);
+  const groessen = new Map(namen.map((n, i) => [n, 190 - ((i * 7) % 26)]));
+  const stueck = (a, b, art, ab) => {
+    const r = namen.slice(ab).concat(namen.slice(0, ab));
+    return { a: r.slice(0, a), b: r.slice(a, a + b), groessen, art };
+  };
+  const paare = [[12, 10], [13, 10], [11, 9], [8, 13], [10, 8], [9, 8], [11, 8], [7, 9]];
+  for (const art of ['wechsel', 'bloecke']) {
+    const stuecke = paare.map(([a, b], i) => stueck(a, b, art, i * 3));
+    L.optimiere(stuecke, 25).forEach((e, i) => {
+      const [a, b] = paare[i];
+      if (art === 'wechsel') {
+        const s = e.reihe.map((x) => x.stimme);
+        const falsch = s.slice(0, s.length >> 1).filter((v, k) => v !== s[s.length - 1 - k]).length;
+        // Sind beide Stimmen ungerade, geht es rechnerisch nicht ganz auf.
+        assert.equal(falsch, a % 2 && b % 2 ? 1 : 0, `${a}/${b} ${s.join('')}`);
+      } else {
+        const schief = (m) => { const p = []; let k = 0;
+          for (let j = 0; j < m.bloecke.length; j += 2) {
+            const t = m.slots.slice(k, k += m.bloecke[j] + m.bloecke[j + 1]);
+            const nA = [...t].filter((c) => c === 'a').length; p.push([nA, t.length - nA]);
+          }
+          return p.reduce((n, x, j) => n + Math.abs(x[0] - p[p.length - 1 - j][0]) + Math.abs(x[1] - p[p.length - 1 - j][1]), 0); };
+        const beste = Math.min(...L.musterBloecke(a, b).muster.map(schief));
+        assert.equal(schief({ slots: e.reihe.map((x) => x.stimme).join(''), bloecke: e.bloecke }), beste, `${a}/${b}`);
+        if ([[12, 10], [10, 8], [9, 8]].some((x) => x[0] === a && x[1] === b)) assert.equal(beste, 0);
+      }
+    });
+  }
+});

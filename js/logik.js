@@ -321,7 +321,9 @@
       const y = l[l.length - 1 - i];
       return s + Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]);
     }, 0);
-    listen = listen.map((l) => [schief(l), l]).sort((x, y) => x[0] - y[0]).slice(0, 150).map((x) => x[1]);
+    const bewertet = listen.map((l) => [schief(l), l]).sort((x, y) => x[0] - y[0]);
+    // Geht es mit den Stimmen nicht auf, kommen nur die symmetrischsten Blockfolgen in Frage.
+    listen = bewertet.filter((x) => d === 0 || x[0] === bewertet[0][0]).slice(0, 150).map((x) => x[1]);
 
     const muster = [];
     for (const l of listen) {
