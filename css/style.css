@@ -35,6 +35,11 @@ button:disabled { opacity: .35; cursor: default; }
 ::placeholder { color: var(--leise); opacity: 1; }
 .haupt { background: var(--text); border-color: var(--text); color: var(--flaeche); font-weight: 650; }
 @media (hover: hover) { button.haupt:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 84%, var(--flaeche)); } }
+button.haupt.loeschen { background: #b3261e; border-color: #b3261e; color: #fff; }
+@media (hover: hover) { button.haupt.loeschen:hover:not(:disabled) { background: #8f1d17; } }
+.feld { display: grid; gap: .3rem; font-weight: 600; font-size: .925rem; }
+.feld > * { font-weight: 400; font-size: 1rem; width: 100%; }
+input[type=checkbox] { width: 1.25rem; height: 1.25rem; accent-color: var(--text); margin: 0; }
 .still { border-color: transparent; background: none; color: var(--leise); }
 .textknopf, .textknopf:hover:not(:disabled) { background: none; border: 0; padding: .25rem 0; min-height: 1.5rem; text-decoration: underline; text-underline-offset: 3px; color: inherit; }
 .gefahr { color: var(--fehler); }
@@ -156,15 +161,21 @@ main { padding-top: 1.25rem; padding-bottom: 4rem; display: grid; gap: 1.25rem; 
 .personen input { width: 5.25rem; }
 .personen input.fehlt { background: var(--warn-grund); }
 .personen button { padding: .2rem .5rem; font-size: .875rem; }
+#codefehler:empty { display: none; }
+.laedt { text-align: center; padding: 3rem 1rem; color: var(--leise); }
 .anmeldung { max-width: 26rem; width: 100%; margin: 8vh auto 0; }
 
 dialog { border: 1px solid var(--linie); border-radius: var(--radius); background: var(--flaeche); color: var(--text); padding: 1.5rem; width: min(28rem, calc(100vw - 2rem)); box-shadow: 0 20px 60px rgb(0 0 0 / .3); }
+dialog .felder { grid-template-columns: minmax(0, 1fr); }
 dialog::backdrop { background: rgb(10 12 20 / .55); }
 dialog form { display: grid; gap: 1rem; }
 dialog h2 { font-size: 1.25rem; letter-spacing: -.015em; }
 dialog textarea, dialog input { width: 100%; }
+dialog p:empty { display: none; }
 #toast { position: fixed; z-index: 6; bottom: 1.25rem; left: 50%; transform: translateX(-50%); width: max-content; background: var(--text); color: var(--flaeche); padding: .7rem 1.1rem; border-radius: var(--klein); max-width: calc(100vw - 2rem); }
+#toast { display: flex; align-items: center; gap: 1rem; }
 #toast:empty { display: none; }
+#toast button { background: none; border: 0; padding: 0 .25rem; min-height: 2rem; color: inherit; text-decoration: underline; text-underline-offset: 3px; font-weight: 700; }
 
 /* Handy: Navigation unten in Daumennähe */
 @media (max-width: 719px) {

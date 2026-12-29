@@ -30,24 +30,57 @@
   const vergleiche = (x, y) => x.localeCompare(y, 'de-CH');
 
   let toastTimer;
-  function toast(text) {
-    $('toast').textContent = text;
+  function toast(text, rueckgaengig) {
+    $('toast').replaceChildren(text, ...(rueckgaengig ? [knopf('Rückgängig', () => { toast(''); rueckgaengig(); })] : []));
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 4500);
+    toastTimer = setTimeout(() => $('toast').replaceChildren(), rueckgaengig ? 10000 : 4500);
   }
 
-  /** Dialog; löst mit dem value des gedrückten Knopfs auf ('' = abgebrochen). */
-  function dialog(titel, inhalt, knoepfe) {
+  /** Ändern mit der Möglichkeit, genau diese Einträge wiederherzustellen. */
+  function aendere(o, text) {
+    const vorher = Object.fromEntries(Object.keys(o).map((k) => [k, S.daten.has(k) ? S.daten.get(k) : null]));
+    S.setze(o);
+    toast(text, () => S.setze(vorher));
+  }
+
+  /**
+   * Dialog; löst mit dem value des gedrückten Knopfs auf ('' = abgebrochen, auch mit Esc oder Klick daneben).
+   * pruefe() darf eine Fehlermeldung liefern; dann bleibt der Dialog mitsamt Eingabe offen.
+   */
+  function dialog(titel, inhalt, knoepfe, pruefe) {
     return new Promise((fertig) => {
-      const d = el('dialog');
-      d.append(el('form', { method: 'dialog' }, el('h2', {}, titel), inhalt,
-        el('div', { class: 'zeile' }, knoepfe.map(([text, wert, klasse]) => el('button', { value: wert, class: klasse }, text)))));
+      const fehler = el('p', { class: 'gefahr', role: 'alert' });
+      const d = el('dialog', { 'aria-labelledby': 'dialog-titel' });
+      const form = el('form', { method: 'dialog', novalidate: true, onsubmit: (ev) => {
+        const f = pruefe && ev.submitter && ev.submitter.value === 'ja' ? pruefe() : null;
+        fehler.textContent = f || '';
+        if (f) { ev.preventDefault(); const i = form.querySelector('input'); if (i) i.focus(); }
+      } }, el('h2', { id: 'dialog-titel' }, titel), inhalt, fehler,
+      el('div', { class: 'zeile' }, knoepfe.map(([text, wert, klasse]) => el('button', { value: wert, class: klasse }, text))));
+      d.append(form);
+      let daneben = false;
+      d.onpointerdown = (ev) => { daneben = ev.target === d; };
+      d.onclick = (ev) => { if (daneben && ev.target === d) d.close(''); };
       d.onclose = () => { d.remove(); fertig(d.returnValue); };
       document.body.append(d);
       d.showModal();
     });
   }
-  const frage = async (titel, text, ja) => (await dialog(titel, el('p', {}, text), [[ja, 'ja', 'haupt'], ['Abbrechen', '']])) === 'ja';
+  const frage = async (titel, text, ja, loescht) => (await dialog(titel, el('p', {}, text), [[ja, 'ja', loescht ? 'haupt loeschen' : 'haupt'], ['Abbrechen', '']])) === 'ja';
+  const feldMit = (titel, feld) => el('label', { class: 'feld' }, titel, feld);
+
+  const BEREICHE = ['aufstellung', 'stuecke', 'personen'];
+  /** Bereich wechseln; steht in der Adresse, damit die Zurück-Taste funktioniert. */
+  function geheZu(id) {
+    reiter = id;
+    karten = null;
+    if (location.hash !== `#${id}`) location.hash = id;
+    zeige();
+    window.scrollTo(0, 0);
+  }
+
+  const groesseAus = (roh) => { const n = Math.round(Number(String(roh).replace(',', '.'))); return n >= 80 && n <= 230 ? n : null; };
+  const groesseFalsch = (roh) => (String(roh).trim() && !groesseAus(roh) ? 'Bitte eine Grösse zwischen 80 und 230 cm eingeben oder leer lassen.' : null);
 
   function putzeName(roh) {
     return String(roh).replace(/[/,;:=()<>!.&\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -146,7 +179,7 @@
   async function personDialog(e, name) {
     const aktuell = e.bes.a.includes(name) ? 'a' : e.bes.b.includes(name) ? 'b' : 'raus';
     const wahl = await dialog(`${name} in ${e.stueck.name}`,
-      el('p', { class: 'leise' }, 'Gilt nur für diesen Auftritt und nur für dieses Stück.'),
+      el('p', {}, `${aktuell === 'raus' ? 'Spielt hier nicht.' : e.stueck.art === 'ohne' ? 'Spielt mit.' : `Spielt Stimme ${aktuell.toUpperCase()}.`} Eine Änderung gilt nur für diesen Auftritt und dieses Stück.`),
       [...(e.stueck.art === 'ohne' ? [['Spielt mit', 'a']] : [['Stimme A', 'a'], ['Stimme B', 'b']]), ['Setzt aus', 'raus']].filter((x) => x[1] !== aktuell)
         .concat(e.bes.betroffen.has(name) ? [['Wie gewohnt', 'normal']] : [], [['Abbrechen', '']]));
     const frisch = modell.ablauf.find((x) => x.id === e.id);
@@ -161,8 +194,7 @@
       o[`stimme/${e.s}/${name}`] = v;
       if (v && !modell.personen.has(name)) o[`person/${name}`] = { h: e.bes.groessen.get(name) || null };
     }
-    S.setze(o);
-    toast(`${e.stueck.name}: Besetzung angepasst.`);
+    aendere(o, `${e.stueck.name}: normale Besetzung angepasst.`);
   }
 
   function verschiebe(i, richtung) {
@@ -191,9 +223,11 @@
   }
 
   async function neuerAuftritt() {
-    if (!await frage('Neuer Auftritt?', 'Die Initialen und alle Änderungen bei den Stücken werden gelöscht. Stücke, Reihenfolge und Stimmen bleiben.', 'Zurücksetzen')) return;
+    if (!await frage('Neuer Auftritt?', 'Die Initialen und alle Änderungen bei den Stücken werden für alle gelöscht. Stücke, Reihenfolge und Stimmen bleiben.', 'Neu beginnen', true)) return;
+    werFremd = [];
     if (karten) karten.wer.feld.value = '';
-    S.setze(Object.fromEntries([...S.daten.keys()].filter((k) => /^(aend|da)\//.test(k)).map((k) => [k, null])));
+    aendere(Object.fromEntries([...S.daten.keys()].filter((k) => /^(aend|da)\//.test(k)).map((k) => [k, null])), 'Neuer Auftritt begonnen.');
+    window.scrollTo(0, 0);
   }
 
   async function kopieren() {
@@ -288,7 +322,7 @@
         const o = JSON.parse(await f.files[0].text());
         const k = Object.keys(o);
         if (!k.length || !k.every((x) => /^(person|da|stueck|stimme|ablauf|aend|opt)\/./.test(x))) throw 0;
-        if (await frage('Sicherung laden?', 'Alle jetzigen Daten werden durch die Sicherung ersetzt – für alle.', 'Ersetzen')) S.ersetze(o);
+        if (await frage('Sicherung laden?', 'Alle jetzigen Daten werden durch die Sicherung ersetzt, für alle.', 'Ersetzen', true)) S.ersetze(o);
       } catch { toast('Diese Datei ist keine gültige Sicherung.'); }
     };
     f.click();
@@ -309,7 +343,7 @@
 
   function zeigeKopf() {
     $('reiter').replaceChildren(...[['aufstellung', 'Aufstellung'], ['stuecke', 'Stücke & Stimmen'], ['personen', 'Personen']].map(([id, t]) =>
-      knopf([zeichen(id), t], () => { reiter = id; karten = null; zeige(); window.scrollTo(0, 0); }, { 'aria-current': reiter === id ? 'page' : null, 'data-fokus': `reiter-${id}` })));
+      knopf([zeichen(id), t], () => geheZu(id), { 'aria-current': reiter === id ? 'page' : null, 'data-fokus': `reiter-${id}` })));
     const st = S.status;
     const s = $('status');
     s.className = st;
@@ -334,6 +368,7 @@
     const feld = el('input', { type: 'password', id: 'teamcode', autocomplete: 'current-password', required: true });
     $('inhalt').replaceChildren(el('form', { class: 'karte anmeldung', onsubmit: (ev) => { ev.preventDefault(); S.anmelden(feld.value); } },
       el('h2', {}, 'Teamcode eingeben'), el('label', { for: 'teamcode' }, 'Den Code hat dir die Person gegeben, die die Liste betreut.'), feld,
+      el('label', { class: 'zeile' }, el('input', { type: 'checkbox', onchange: (ev) => { feld.type = ev.target.checked ? 'text' : 'password'; } }), 'Code anzeigen'),
       el('p', { id: 'codefehler', class: 'gefahr', role: 'alert' }, S.codeFalsch ? 'Dieser Teamcode stimmt nicht.' : ''),
       el('div', {}, el('button', { class: 'haupt' }, 'Öffnen'))));
   }
@@ -373,7 +408,7 @@
       el('span', { class: 'zeile schub' },
         knopf('↑', () => verschiebe(i, -1), { class: 'still', title: 'Nach oben', disabled: i === 0, 'aria-label': `${st.name} nach oben`, 'data-fokus': `hoch-${e.id}` }),
         knopf('↓', () => verschiebe(i, 1), { class: 'still', title: 'Nach unten', disabled: i === modell.ablauf.length - 1, 'aria-label': `${st.name} nach unten`, 'data-fokus': `runter-${e.id}` }),
-        knopf('✕', async () => { if (await frage('Aus dem Ablauf nehmen?', `${st.name} bleibt unter «Stücke & Stimmen» erhalten.`, 'Entfernen')) S.setze({ [`ablauf/${e.id}`]: null, [`aend/${e.id}`]: null }); }, { class: 'still', title: 'Aus dem Ablauf entfernen', 'aria-label': `${st.name} aus dem Ablauf entfernen` })));
+        knopf('✕', () => aendere({ [`ablauf/${e.id}`]: null, [`aend/${e.id}`]: null }, `${st.name} aus dem Ablauf entfernt.`), { class: 'still', title: 'Aus dem Ablauf entfernen', 'aria-label': `${st.name} aus dem Ablauf entfernen` })));
     if (!t.feld.dataset.tippt && t.feld.value.trim() !== e.text.trim()) t.feld.value = e.text;
     t.meldungen.replaceChildren(...e.bes.meldungen.map((m) => el('li', { class: m.ok ? null : 'nein' }, m.text)));
 
@@ -392,14 +427,15 @@
     t.ergebnis.replaceChildren(...[
       r.length ? el('div', { class: 'buehne' }, reihe, el('div', { class: 'enden' }, el('span', {}, '← links, gross'), el('span', {}, 'klein, rechts →')))
         : el('div', { class: 'meldung' }, st.stamm.size ? 'Von dieser Besetzung ist niemand anwesend. ' : 'Hier sind noch keine Stimmen eingetragen. ',
-          knopf('Stimmen eintragen', () => { stueckOffen = st.id; reiter = 'stuecke'; zeige(); window.scrollTo(0, 0); }, { class: 'textknopf' })),
+          knopf('Stimmen eintragen', () => { stueckOffen = st.id; geheZu('stuecke'); }, { class: 'textknopf' })),
       p.problem && r.length ? el('p', { class: 'meldung' }, p.problem) : null,
       e.bes.unbekannt.length ? el('p', { class: 'meldung' }, `${e.bes.unbekannt.join(', ')} steht in der Besetzung, fehlt aber in der Personenliste und wird nicht aufgestellt. `,
-        knopf('Klären', () => { reiter = 'personen'; zeige(); window.scrollTo(0, 0); }, { class: 'textknopf' })) : null,
+        knopf('Klären', () => geheZu('personen'), { class: 'textknopf' })) : null,
       el('div', { class: 'fuss leise' },
         r.length && st.art !== 'ohne' ? [el('span', {}, el('i', { class: 'muster a' }), `A${st.la ? `: ${st.la}` : ''}`), el('span', {}, el('i', { class: 'muster b' }), `B${st.lb ? `: ${st.lb}` : ''}`)] : null,
         p.gemeinsam ? el('span', {}, p.umgestellt ? `${p.umgestellt} von ${p.gemeinsam} stellen um` : 'Niemand muss umstellen') : null,
-        e.bes.betroffen.size ? knopf('Änderungen dauerhaft übernehmen', () => dauerhaft(e), { class: 'textknopf keindruck' }) : null),
+        e.bes.betroffen.size ? knopf('Dauerhaft übernehmen', () => dauerhaft(e), { class: 'textknopf keindruck' }) : null,
+        e.text.trim() ? knopf('Änderungen löschen', () => aendere({ [`aend/${e.id}`]: null }, `${st.name}: Änderungen gelöscht.`), { class: 'textknopf keindruck' }) : null),
       bank.length ? el('details', { class: 'bank-box keindruck', open: t.bankOffen || null, ontoggle: (ev) => { t.bankOffen = ev.target.open; } }, el('summary', { class: 'leise' }, `Anwesend, spielt hier nicht (${bank.length})`),
         el('div', { class: 'bank', style: 'margin-top:.5rem' }, bank.map((n) => knopf(n, () => personDialog(e, n), { 'data-fokus': `bank-${e.id}-${n}` })))) : null,
     ].filter(Boolean));
@@ -408,21 +444,34 @@
   let anwesendOffen = false;
   let hilfeOffen = false;
 
+  // Unbekannte Eingaben bleiben im Feld stehen, auch wenn es neu aufgebaut wird; sonst gingen sie unbemerkt verloren.
+  let werFremd = [];
+
   function baueWer() {
     const t = {};
     let warte;
     const speichere = () => {
       clearTimeout(warte); warte = null; delete t.feld.dataset.tippt;
-      const { dabei } = leseTeilnehmende(t.feld.value);
+      const { dabei, fremd } = leseTeilnehmende(t.feld.value);
+      werFremd = fremd;
       S.setze(Object.fromEntries(modell.namen.map((n) => [`da/${n}`, dabei.has(n) ? true : null])));
       if (karten && karten.wer === t) fuelleWer(t);
     };
-    t.feld = el('textarea', { id: 'wer-feld', 'data-fokus': 'wer-feld', rows: 2, placeholder: 'Initialen eingeben, z. B. SBe, MZw, JBi', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
+    t.feld = el('textarea', { id: 'wer-feld', 'data-fokus': 'wer-feld', rows: 2, value: werFremd.join(', '), placeholder: 'Initialen eingeben, z. B. SBe, MZw, JBi', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
       oninput: () => { t.feld.dataset.tippt = '1'; clearTimeout(warte); warte = setTimeout(speichere, 500); },
       onblur: () => { if (warte) speichere(); } });
     t.rest = el('div', { class: 'wer-rest' });
     t.wurzel = el('section', { class: 'karte keindruck wer' }, el('label', { for: 'wer-feld' }, 'Wer ist am Auftritt dabei?'), t.feld, t.rest);
     return t;
+  }
+
+  async function personErfassen(name) {
+    const f = nameUngueltig(name);
+    if (f) { toast(f); return; }
+    const h = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'z. B. 175' });
+    if (await dialog(`${name} neu erfassen`, feldMit('Grösse in cm (darf leer bleiben)', h), [['Erfassen', 'ja', 'haupt'], ['Abbrechen', '']], () => groesseFalsch(h.value)) !== 'ja') return;
+    S.setze({ [`person/${name}`]: { h: groesseAus(h.value) }, [`da/${name}`]: true });
+    toast(`${name} ist dabei. Jetzt fehlen noch die Stimmen.`);
   }
 
   function fuelleWer(t) {
@@ -431,18 +480,19 @@
     // Feld nur neu schreiben, wenn sich die Anwesenden anderswo geändert haben (Antippen, andere Geräte).
     if (!t.feld.dataset.tippt) {
       const imFeld = leseTeilnehmende(t.feld.value).dabei;
-      if (imFeld.size !== dabei.length || dabei.some((n) => !imFeld.has(n))) t.feld.value = dabei.join(', ');
+      if (imFeld.size !== dabei.length || dabei.some((n) => !imFeld.has(n))) t.feld.value = [...dabei, ...werFremd.filter((n) => !m.personen.has(n))].join(', ');
     }
     const { fremd } = leseTeilnehmende(t.feld.value);
     t.rest.replaceChildren(...[
       el('p', { class: dabei.length ? null : 'leise', role: 'status' }, dabei.length ? [el('strong', {}, String(dabei.length)), dabei.length === 1 ? ' Person dabei' : ' Personen dabei'] : 'Sobald du Initialen eingibst, erscheint die Aufstellung.'),
-      fremd.length ? el('p', { class: 'meldung' }, `Kenne ich nicht: ${fremd.join(', ')}. Schreibweise prüfen oder unter «Personen» erfassen.`) : null,
+      fremd.length ? el('div', { class: 'meldung' }, `Kenne ich nicht: ${fremd.join(', ')}. Stimmt die Schreibweise? Sonst neu erfassen:`,
+        el('div', { class: 'zeile', style: 'margin-top:.5rem' }, fremd.slice(0, 8).map((n) => knopf(`+ ${n}`, () => personErfassen(n), { 'aria-label': `${n} neu erfassen` })))) : null,
       el('details', { open: anwesendOffen || null, ontoggle: (ev) => { anwesendOffen = ev.target.open; } },
         el('summary', { 'data-fokus': 'anwesend' }, 'Oder aus der Liste antippen'),
         el('div', { class: 'wahl', style: 'margin:.8rem 0' }, m.namen.map((n) => knopf(n, () => S.setze({ [`da/${n}`]: m.istDa(n) ? null : true }), { 'aria-pressed': String(m.istDa(n)), 'data-fokus': `da-${n}` }))),
         el('div', { class: 'zeile' },
-          knopf('Alle', () => S.setze(Object.fromEntries(m.namen.map((n) => [`da/${n}`, true])))),
-          knopf('Niemand', () => S.setze(Object.fromEntries(m.namen.map((n) => [`da/${n}`, null])))))),
+          knopf('Alle', () => aendere(Object.fromEntries(m.namen.map((n) => [`da/${n}`, true])), 'Alle sind dabei.')),
+          knopf('Niemand', () => aendere(Object.fromEntries(m.namen.map((n) => [`da/${n}`, null])), 'Auswahl geleert.')))),
     ].filter(Boolean));
   }
 
@@ -461,13 +511,15 @@
     $('unten').hidden = leer;
     karten.teile.forEach((t) => { t.wurzel.hidden = leer; });
     const ohneGroesse = dabei.filter((n) => !m.personen.get(n));
+    const nirgends = dabei.filter((n) => !m.ablauf.some((e) => e.bes.a.includes(n) || e.bes.b.includes(n)));
     const regler = el('input', { type: 'range', min: 0, max: 100, step: 5, value: m.gewicht, 'aria-label': 'Gewichtung: wenig umstellen bis nach Grösse', 'data-fokus': 'regler',
       onchange: (ev) => S.setze({ 'opt/gewicht': Number(ev.target.value) }) });
     $('oben').replaceChildren(
       el('div', { class: 'werkzeug' },
         el('div', { class: 'regler' }, el('span', {}, 'Wenig umstellen'), el('span', {}, 'Nach Grösse'), regler),
         el('div', { class: 'zeile' }, knopf('Word-Dokument erstellen', wordErstellen, { class: 'haupt' }), knopf('Drucken', () => window.print()), knopf('Als Text kopieren', kopieren), knopf('Neuer Auftritt …', neuerAuftritt))),
-      ohneGroesse.length ? el('p', { class: 'leise' }, `Ohne Grösse, darum frei eingeteilt: ${ohneGroesse.join(', ')}. `, knopf('Grössen eintragen', () => { reiter = 'personen'; zeige(); window.scrollTo(0, 0); }, { class: 'textknopf' })) : '',
+      ohneGroesse.length ? el('p', { class: 'leise' }, `Ohne Grösse, darum frei eingeteilt: ${ohneGroesse.join(', ')}. `, knopf('Grössen eintragen', () => geheZu('personen'), { class: 'textknopf' })) : '',
+      nirgends.length ? el('p', { class: 'leise' }, `Dabei, aber in keinem Stück eingeteilt: ${nirgends.join(', ')}. `, knopf('Stimmen eintragen', () => geheZu('stuecke'), { class: 'textknopf' })) : '',
       el('details', { class: 'hilfe', open: hilfeOffen || null, ontoggle: (ev) => { hilfeOffen = ev.target.open; } },
         el('summary', { 'data-fokus': 'hilfe' }, 'So schreibst du Änderungen'),
         el('dl', {}, [['SBe b', 'spielt hier Stimme B'], ['MZw raus', 'setzt aus'], ['SBe tauscht mit MZw', 'Stimmen tauschen'], ['XYz statt SBe', 'springt ein'], ['XYz a 175', 'neu dabei, Stimme A, 175 cm']].map(([x, y]) => [el('dt', {}, x), el('dd', {}, y)])),
@@ -477,21 +529,31 @@
     m.ablauf.forEach((e, i) => fuelleKarte(karten.teile[i], e, i));
 
     const wahl = el('select', { 'aria-label': 'Stück', 'data-fokus': 'stueckwahl' }, [...m.stuecke.values()].sort((x, y) => vergleiche(x.name, y.name)).map((s) => el('option', { value: s.id }, s.name)));
-    $('unten').replaceChildren(...(m.ablauf.length ? [] : [el('p', { style: 'width:100%' }, 'Der Ablauf ist noch leer. Erfasse zuerst unter «Personen», wer mitspielt, und lege dann ein Stück an.')]), ...(m.stuecke.size ? [wahl, knopf('Zum Ablauf hinzufügen', () => S.setze({ [`ablauf/${neueId()}`]: { s: wahl.value, pos: naechstePos() } }))] : []),
+    $('unten').replaceChildren(...(m.ablauf.length ? [] : [el('p', { style: 'width:100%' }, 'Der Ablauf ist noch leer. Erfasse zuerst unter «Personen», wer mitspielt, und lege dann ein Stück an.')]), ...(m.stuecke.size ? [wahl, knopf('Zum Ablauf hinzufügen', () => aendere({ [`ablauf/${neueId()}`]: { s: wahl.value, pos: naechstePos() } }, `${m.stuecke.get(wahl.value).name} am Schluss angefügt.`))] : []),
       knopf('Neues Stück …', neuesStueck));
   }
 
   // ------------------------------------------------------------------ Reiter «Stücke & Stimmen»
 
+  const artWahl = (art, attr) => {
+    const w = el('select', attr || {}, [['wechsel', 'Abwechselnd a b a b'], ['bloecke', 'Blöcke zu 2–4, paarweise gleich gross'], ['ohne', 'Keine Stimmen, nur nach Grösse']].map(([v, t]) => el('option', { value: v }, t)));
+    w.value = art;
+    return w;
+  };
+  const stueckNameFalsch = (name, ausser) => (!name ? 'Bitte einen Namen eingeben.'
+    : [...modell.stuecke.values()].some((x) => x.id !== ausser && x.name.toLowerCase() === name.toLowerCase()) ? `${name} gibt es schon.` : null);
+
   async function neuesStueck() {
-    const name = el('input', { type: 'text', required: true, maxlength: 80, id: 'neu-name' });
-    const r = await dialog('Neues Stück', el('div', {}, el('label', { for: 'neu-name' }, 'Name'), name), [['Anlegen', 'ja', 'haupt']]);
-    if (r !== 'ja' || !name.value.trim()) return;
+    const name = el('input', { type: 'text', maxlength: 80, placeholder: 'z. B. Powerplay' });
+    const art = artWahl('wechsel');
+    const r = await dialog('Neues Stück', el('div', { class: 'felder' }, feldMit('Name', name), feldMit('Aufstellung', art)),
+      [['Anlegen', 'ja', 'haupt'], ['Abbrechen', '']], () => stueckNameFalsch(name.value.trim()));
+    if (r !== 'ja') return;
     const id = neueId();
     stueckOffen = id;
-    reiter = 'stuecke';
-    S.setze({ [`stueck/${id}`]: { name: name.value.trim(), art: 'wechsel', la: '', lb: '' }, [`ablauf/${id}`]: { s: id, pos: naechstePos() } });
-    window.scrollTo(0, 0);
+    S.setze({ [`stueck/${id}`]: { name: name.value.trim(), art: art.value, la: '', lb: '' }, [`ablauf/${id}`]: { s: id, pos: naechstePos() } });
+    geheZu('stuecke');
+    toast(`${name.value.trim()} angelegt und am Schluss angefügt. Trag jetzt ein, wer mitspielt.`);
   }
 
   function zeigeStuecke() {
@@ -504,12 +566,12 @@
 
     const setzeFeld = (feld) => (ev) => {
       const wert = ev.target.value.trim();
-      if (feld === 'name' && !wert) { ev.target.value = s.name; return; }
+      const f = feld === 'name' ? stueckNameFalsch(wert, s.id) : null;
+      if (f) { toast(f); ev.target.value = s.name; return; }
       S.setze({ [`stueck/${s.id}`]: { name: s.name, art: s.art, la: s.la, lb: s.lb, [feld]: wert } });
     };
     const text = (titel, feld, platzhalter) => el('label', {}, titel, el('input', { type: 'text', value: s[feld], placeholder: platzhalter, maxlength: 80, onchange: setzeFeld(feld), 'data-fokus': `feld-${feld}` }));
-    const art = el('select', { onchange: setzeFeld('art'), 'data-fokus': 'feld-art' }, el('option', { value: 'wechsel' }, 'Abwechselnd a b a b'), el('option', { value: 'bloecke' }, 'Blöcke zu 2–4, paarweise gleich gross'), el('option', { value: 'ohne' }, 'Keine Stimmen, nur nach Grösse'));
-    art.value = s.art;
+    const art = artWahl(s.art, { onchange: setzeFeld('art'), 'data-fokus': 'feld-art' });
     const andere = alle.filter((x) => x !== s && x.stamm.size);
     const vorlage = el('select', { 'aria-label': 'Besetzung kopieren von', 'data-fokus': 'vorlage' }, andere.map((x) => el('option', { value: x.id }, x.name)));
     const zahl = (v) => [...s.stamm].filter(([n, x]) => x === v && m.personen.has(n)).length;
@@ -528,16 +590,16 @@
       el('div', { class: 'zeile' },
         andere.length ? [vorlage, knopf('Besetzung kopieren', async () => {
           const q = m.stuecke.get(vorlage.value);
-          if (s.stamm.size && !await frage('Besetzung ersetzen?', `Die Stimmen von ${s.name} werden durch jene von ${q.name} ersetzt.`, 'Ersetzen')) return;
+          if (s.stamm.size && !await frage('Besetzung ersetzen?', `Die Stimmen von ${s.name} werden durch jene von ${q.name} ersetzt.`, 'Ersetzen', true)) return;
           const o = {};
           for (const n of s.stamm.keys()) o[`stimme/${s.id}/${n}`] = null;
           for (const [n, v] of q.stamm) o[`stimme/${s.id}/${n}`] = v;
-          S.setze(o);
+          aendere(o, `Besetzung von ${q.name} kopiert.`);
         })] : null,
         knopf('Stück löschen', async () => {
-          if (!await frage('Stück löschen?', `${s.name} wird mitsamt Besetzung gelöscht, für alle.`, 'Löschen')) return;
+          if (!await frage('Stück löschen?', `${s.name} wird mitsamt Besetzung für alle gelöscht. Soll es nur heute nicht vorkommen, entferne es unter «Aufstellung» aus dem Ablauf.`, 'Löschen', true)) return;
           const weg = m.ablauf.filter((e) => e.s === s.id).flatMap((e) => [`ablauf/${e.id}`, `aend/${e.id}`]);
-          S.setze(Object.fromEntries([`stueck/${s.id}`, ...weg, ...[...S.daten.keys()].filter((k) => k.startsWith(`stimme/${s.id}/`))].map((k) => [k, null])));
+          aendere(Object.fromEntries([`stueck/${s.id}`, ...weg, ...[...S.daten.keys()].filter((k) => k.startsWith(`stimme/${s.id}/`))].map((k) => [k, null])), `${s.name} gelöscht.`);
         }, { class: 'gefahr schub' }))));
   }
 
@@ -545,52 +607,57 @@
 
   function zeigePersonen() {
     const m = modell;
-    const groesse = (roh) => { const n = Math.round(Number(roh)); return n >= 80 && n <= 230 ? n : null; };
     const unbekannt = new Map();
     for (const s of m.stuecke.values()) for (const n of s.stamm.keys()) if (!m.personen.has(n)) unbekannt.set(n, [...(unbekannt.get(n) || []), s.name]);
 
-    const name = el('input', { type: 'text', placeholder: 'Name oder Kürzel', 'aria-label': 'Name', maxlength: 40, 'data-fokus': 'neu-person' });
-    const h = el('input', { type: 'number', placeholder: 'cm', 'aria-label': 'Grösse in cm', min: 80, max: 230, style: 'width:6rem', 'data-fokus': 'neu-groesse' });
+    const name = el('input', { type: 'text', placeholder: 'Name oder Kürzel', 'aria-label': 'Name', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', maxlength: 40, 'data-fokus': 'neu-person' });
+    const h = el('input', { type: 'text', inputmode: 'numeric', placeholder: 'cm', 'aria-label': 'Grösse in cm', style: 'width:6rem', 'data-fokus': 'neu-groesse' });
     const anlegen = (ev) => {
       ev.preventDefault();
       const n = putzeName(name.value);
-      const f = nameUngueltig(n);
+      const f = nameUngueltig(n) || groesseFalsch(h.value);
       if (f) { toast(f); return; }
-      const wert = groesse(h.value);
+      const wert = groesseAus(h.value);
       name.value = '';
       h.value = '';
       S.setze({ [`person/${n}`]: { h: wert } });
+      const feld = document.querySelector('[data-fokus="neu-person"]');
+      if (feld) feld.focus(); // gleich die nächste Person eingeben
       toast(`${n} erfasst. Stimmen unter «Stücke & Stimmen» eintragen.`);
+    };
+    const bearbeite = async (n) => {
+      const nameFeld = el('input', { type: 'text', value: n, maxlength: 40 });
+      const hFeld = el('input', { type: 'text', inputmode: 'numeric', value: m.personen.get(n) || '', placeholder: 'z. B. 175' });
+      const wahl = await dialog(`${n} bearbeiten`, el('div', { class: 'felder' }, feldMit('Name oder Kürzel', nameFeld), feldMit('Grösse in cm', hFeld)),
+        [['Speichern', 'ja', 'haupt'], ['Abbrechen', ''], ['Löschen', 'weg', 'gefahr schub']],
+        () => (putzeName(nameFeld.value) === n ? null : nameUngueltig(putzeName(nameFeld.value), n)) || groesseFalsch(hFeld.value));
+      if (wahl === 'weg') {
+        if (!await frage(`${n} löschen?`, 'Die Person verschwindet für alle aus allen Stücken. Fehlt sie nur heute, lass sie unter «Aufstellung» einfach weg.', 'Löschen', true)) return;
+        aendere(Object.fromEntries([`person/${n}`, `da/${n}`, ...[...modell.stuecke.keys()].map((id) => `stimme/${id}/${n}`)].map((k) => [k, null])), `${n} gelöscht.`);
+      } else if (wahl === 'ja') {
+        const neu = putzeName(nameFeld.value);
+        const wert = { h: groesseAus(hFeld.value) };
+        if (neu === n) S.setze({ [`person/${n}`]: wert });
+        else aendere({ ...ersetzePerson(n, neu), [`person/${n}`]: null, [`person/${neu}`]: wert, [`da/${n}`]: null, [`da/${neu}`]: modell.istDa(n) ? true : null }, `${n} heisst jetzt ${neu}.`);
+      }
     };
 
     $('inhalt').replaceChildren(
       ...[...unbekannt].map(([n, wo]) => {
         const ziel = el('select', { 'aria-label': `${n} ersetzen durch`, 'data-fokus': `ziel-${n}` }, m.namen.map((x) => el('option', { value: x }, x)));
         return el('div', { class: 'meldung zeile' }, `${n} spielt laut Besetzung in ${wo.join(', ')}, ist aber nicht in der Personenliste.`,
-          knopf(`${n} anlegen`, () => S.setze({ [`person/${n}`]: { h: null } })), 'oder ist ein Tippfehler für', ziel, knopf('Ersetzen', () => S.setze(ersetzePerson(n, ziel.value))));
+          knopf(`${n} anlegen`, () => S.setze({ [`person/${n}`]: { h: null } })), 'oder ist ein Tippfehler für', ziel, knopf('Ersetzen', () => aendere(ersetzePerson(n, ziel.value), `${n} durch ${ziel.value} ersetzt.`)));
       }),
       el('section', { class: 'karte' },
         el('form', { class: 'zeile', onsubmit: anlegen }, name, h, el('button', { class: 'haupt' }, 'Person hinzufügen')),
         el('div', { class: 'personen' }, m.namen.map((n) => el('div', {}, el('strong', {}, n),
-          el('input', { type: 'number', min: 80, max: 230, value: m.personen.get(n) || '', placeholder: 'cm?', class: m.personen.get(n) ? null : 'fehlt', 'aria-label': `Grösse von ${n} in cm`, 'data-fokus': `h-${n}`,
+          el('input', { type: 'text', inputmode: 'numeric', value: m.personen.get(n) || '', placeholder: 'cm?', class: m.personen.get(n) ? null : 'fehlt', 'aria-label': `Grösse von ${n} in cm`, 'data-fokus': `h-${n}`,
             onchange: (ev) => {
-              const g = groesse(ev.target.value);
-              if (ev.target.value && !g) { toast('Bitte eine Grösse zwischen 80 und 230 cm eingeben.'); ev.target.value = m.personen.get(n) || ''; return; }
-              S.setze({ [`person/${n}`]: { h: g } });
+              const f = groesseFalsch(ev.target.value);
+              if (f) { toast(f); ev.target.value = m.personen.get(n) || ''; return; }
+              S.setze({ [`person/${n}`]: { h: groesseAus(ev.target.value) } });
             } }),
-          knopf('Umbenennen', async () => {
-            const feld = el('input', { type: 'text', value: n, 'aria-label': 'Neuer Name', maxlength: 40 });
-            if (await dialog(`${n} umbenennen`, feld, [['Umbenennen', 'ja', 'haupt']]) !== 'ja') return;
-            const neu = putzeName(feld.value);
-            if (neu === n) return;
-            const f = nameUngueltig(neu, n);
-            if (f) { toast(f); return; }
-            S.setze({ ...ersetzePerson(n, neu), [`person/${n}`]: null, [`person/${neu}`]: { h: m.personen.get(n) }, [`da/${n}`]: null, [`da/${neu}`]: m.istDa(n) ? true : null });
-          }, { 'aria-label': `${n} umbenennen` }),
-          knopf('Löschen', async () => {
-            if (!await frage(`${n} löschen?`, 'Die Person verschwindet aus allen Stücken, für alle. Fehlt sie nur heute, lass sie unter «Aufstellung» einfach weg.', 'Löschen')) return;
-            S.setze(Object.fromEntries([`person/${n}`, `da/${n}`, ...[...m.stuecke.keys()].map((id) => `stimme/${id}/${n}`)].map((k) => [k, null])));
-          }, { class: 'gefahr', 'aria-label': `${n} löschen` }))))),
+          knopf('Bearbeiten', () => bearbeite(n), { 'aria-label': `${n} bearbeiten`, 'data-fokus': `person-${n}` }))))),
       el('div', { class: 'zeile' }, knopf('Sicherung herunterladen', sicherung), knopf('Sicherung laden …', wiederherstellen)));
   }
 
@@ -606,6 +673,11 @@
     zeigeKopf();
     if (S.status === 'code') { karten = null; zeigeAnmeldung(); return; }
     berechne();
+    if (!S.daten.size && ['laden', 'wartet'].includes(S.status)) {
+      karten = null;
+      $('inhalt').replaceChildren(el('div', { class: 'karte laedt', role: 'status' }, S.status === 'laden' ? 'Daten werden geladen …' : 'Keine Verbindung. Sobald du wieder online bist, geht es von selbst weiter.'));
+      return;
+    }
     if (reiter === 'aufstellung') zeigeAufstellung();
     else { karten = null; (reiter === 'stuecke' ? zeigeStuecke : zeigePersonen)(); }
 
@@ -624,9 +696,19 @@
     }
   }
 
+  const ausAdresse = () => (BEREICHE.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'aufstellung');
+  reiter = ausAdresse();
+  window.addEventListener('hashchange', () => {
+    if (location.hash === '#inhalt' || ausAdresse() === reiter) return;
+    reiter = ausAdresse();
+    karten = null;
+    zeige();
+    window.scrollTo(0, 0);
+  });
+
   S.start((datenAnders) => {
     const anmeldung = !!document.querySelector('.anmeldung');
-    if (datenAnders || S.status === 'code' || anmeldung) zeige();
+    if (datenAnders || S.status === 'code' || anmeldung || document.querySelector('.laedt')) zeige();
     else zeigeKopf();
   }, ausStartdaten());
   zeige();
