@@ -123,6 +123,8 @@ main { padding-top: 1.25rem; padding-bottom: 4rem; display: grid; gap: 1.25rem; 
 .chip small { font-size: .75rem; font-weight: 500; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .chip .weg { font-weight: 700; }
 .chip.geaendert { outline: 2px dashed var(--text); outline-offset: 1px; }
+.mitte { display: block; width: 1.35rem; margin: .25rem auto 0; border-radius: 4px; background: #c62828; color: #fff; font: 700 .8rem/1.35rem system-ui, sans-serif; text-align: center; }
+.fuss .mitte { display: inline-block; margin: 0 .15rem 0 0; }
 .muster { display: inline-block; width: 1em; height: 1em; border-radius: 4px; vertical-align: -.15em; border: 1.5px solid; margin-right: .4em; }
 .muster.a { background: var(--a); border-color: var(--a); }
 .muster.b { background: var(--b); border-color: var(--b-rand); }
@@ -205,7 +207,7 @@ dialog p:empty { display: none; }
   .buehne { border: 0; padding: 0; }
   .einzeilig { display: flex; flex-wrap: nowrap; }
   .einzeilig li { flex: 0 1 11mm; min-width: 0; }
-  .chip, .muster, .karte header .nr { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .chip, .muster, .mitte, .karte header .nr { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .chip { min-height: 0; min-width: 0; padding: 1mm; }
   .chip.geaendert { outline: 0; }
   .reihe, .reihe .paar { gap: 1mm; }

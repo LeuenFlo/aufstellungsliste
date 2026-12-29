@@ -407,13 +407,15 @@
   }
 
   function chip(e, x, nr) {
+    // Eine Person in der Mitte, bei gerader Anzahl die beiden daneben.
+    const mitte = Math.abs(nr - (e.plan.reihe.length + 1) / 2) < 1;
     const weit = x.weg !== null && Math.abs(x.weg) > L.TOLERANZ + 1e-9;
     const n = weit ? Math.round(Math.abs(x.weg)) : 0;
     const zeichen = weit ? (x.weg < 0 ? `←${n}` : `${n}→`) : '';
     return el('li', {}, knopf([el('small', {}, String(nr)), el('b', {}, x.name), el('small', { class: 'weg' }, zeichen)], () => personDialog(e, x.name), {
       class: `chip ${e.stueck.art === 'ohne' ? 'ohne' : x.stimme}${e.bes.betroffen.has(x.name) ? ' geaendert' : ''}`, 'data-fokus': `chip-${e.id}-${x.name}`,
-      'aria-label': `Platz ${nr}: ${x.name}${e.stueck.art === 'ohne' ? '' : `, Stimme ${x.stimme.toUpperCase()}`}${weit ? `, ${n} Plätze nach ${x.weg < 0 ? 'links' : 'rechts'}` : ''}`,
-    }));
+      'aria-label': `Platz ${nr}: ${x.name}${e.stueck.art === 'ohne' ? '' : `, Stimme ${x.stimme.toUpperCase()}`}${weit ? `, ${n} Plätze nach ${x.weg < 0 ? 'links' : 'rechts'}` : ''}${mitte ? ', Mitte' : ''}`,
+    }), mitte ? el('span', { class: 'mitte', 'aria-hidden': 'true' }, 'M') : null);
   }
 
   function fuelleKarte(t, e, i) {
@@ -449,6 +451,7 @@
         knopf('Klären', () => geheZu('personen'), { class: 'textknopf' })) : null,
       el('div', { class: 'fuss leise' },
         r.length && st.art !== 'ohne' ? [el('span', {}, el('i', { class: 'muster a' }), `A${st.la ? `: ${st.la}` : ''}`), el('span', {}, el('i', { class: 'muster b' }), `B${st.lb ? `: ${st.lb}` : ''}`)] : null,
+        r.length ? el('span', {}, el('i', { class: 'mitte' }, 'M'), ' Mitte') : null,
         p.gemeinsam ? el('span', {}, p.umgestellt ? `${p.umgestellt} von ${p.gemeinsam} stellen um` : 'Niemand muss umstellen') : null,
         e.bes.betroffen.size ? knopf('Dauerhaft übernehmen', () => dauerhaft(e), { class: 'textknopf keindruck' }) : null,
         e.text.trim() ? knopf('Änderungen löschen', () => aendere({ [`aend/${e.id}`]: null }, `${st.name}: Änderungen gelöscht.`), { class: 'textknopf keindruck' }) : null),
