@@ -48,3 +48,12 @@ test('Word: ZIP hin und zurück, Sonderzeichen', async () => {
   assert.ok(new TextDecoder().decode(W.liesZip(bytes)[0].daten).includes('A&lt;&amp;'));
   await assert.rejects(W.erstelle(new Uint8Array(50), [], []), W.VorlageFehler);
 });
+test('Word: roter Punkt genau unter den Leuten in der Mitte', () => {
+  const { istMitte } = require('../js/logik.js');
+  for (const [n, soll] of [[7, ['P3']], [8, ['P3', 'P4']], [1, ['P0']], [13, ['P6']]]) {
+    const reihe = leute(n).map((x, i) => ({ ...x, mitte: istMitte(i, n) }));
+    const { dok } = W.fuelleDokument(DOK, [{ name: 'Eins', reihe, legende: null }], ['Eins']);
+    const mit = dok.match(/<w:tc>[\s\S]*?<\/w:tc>/g).filter((c) => c.includes('●')).map((c) => />(P\d+)</.exec(c)[1]);
+    assert.deepEqual(mit, soll);
+  }
+});

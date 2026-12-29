@@ -123,8 +123,9 @@ main { padding-top: 1.25rem; padding-bottom: 4rem; display: grid; gap: 1.25rem; 
 .chip small { font-size: .75rem; font-weight: 500; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .chip .weg { font-weight: 700; }
 .chip.geaendert { outline: 2px dashed var(--text); outline-offset: 1px; }
-.mitte { display: block; width: 1.35rem; margin: .25rem auto 0; border-radius: 4px; background: #c62828; color: #fff; font: 700 .8rem/1.35rem system-ui, sans-serif; text-align: center; }
-.fuss .mitte { display: inline-block; margin: 0 .15rem 0 0; }
+.unten { display: flex; align-items: center; justify-content: center; gap: .2rem; min-height: .9rem; }
+.mitte { flex: none; display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; background: #d92020; border: 1.5px solid #fff; }
+.fuss .mitte { margin-right: .4em; vertical-align: -.05em; }
 .muster { display: inline-block; width: 1em; height: 1em; border-radius: 4px; vertical-align: -.15em; border: 1.5px solid; margin-right: .4em; }
 .muster.a { background: var(--a); border-color: var(--a); }
 .muster.b { background: var(--b); border-color: var(--b-rand); }

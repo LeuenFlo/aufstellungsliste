@@ -283,6 +283,9 @@
     return nA > nB ? 'a' : 'b';
   }
 
+  /** Platz i (ab 0) von n: genau in der Mitte, bei gerader Anzahl die beiden daneben. */
+  const istMitte = (i, n) => Math.abs(i - (n - 1) / 2) < 1;
+
   /** Knightfire: Paare gleich grosser Blöcke zu 2, 3 oder 4 Personen. */
   function musterBloecke(nA, nB) {
     const d = nA - nB;
@@ -529,7 +532,7 @@
     return ergebnis;
   }
 
-  const Logik = { istStichwort, leseAenderungen, besetzung, musterWechsel, ueberzaehlig, musterBloecke, zuordnung, optimiere, TOLERANZ };
+  const Logik = { istStichwort, leseAenderungen, besetzung, musterWechsel, ueberzaehlig, istMitte, musterBloecke, zuordnung, optimiere, TOLERANZ };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logik;
   else global.Logik = Logik;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

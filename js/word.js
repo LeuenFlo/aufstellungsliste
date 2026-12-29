@@ -7,6 +7,9 @@
 (function (global) {
   'use strict';
   const BLAU = '8DB3E2';
+  // Roter Punkt unter dem Namen für die Mitte; feste Zeilenhöhe, damit die Zeile kaum wächst.
+  const PUNKT = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="160" w:lineRule="exact"/><w:jc w:val="center"/></w:pPr>'
+    + '<w:r><w:rPr><w:color w:val="D92020"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:lang w:val="de-CH"/></w:rPr><w:t>●</w:t></w:r></w:p>';
   const DOKUMENT = 'word/document.xml';
   class VorlageFehler extends Error {}
 
@@ -157,7 +160,7 @@
           + '<w:noWrap/><w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar><w:vAlign w:val="center"/></w:tcPr>'
           + '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
           + (x ? `<w:r><w:rPr><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/><w:lang w:val="de-CH"/></w:rPr><w:t>${xml(x.name)}</w:t></w:r>` : '')
-          + '</w:p></w:tc>',
+          + '</w:p>' + (x && x.mitte ? PUNKT : '') + '</w:tc>',
       });
     }
     return { ...zeile, zellen };
@@ -171,7 +174,7 @@
     const lauf = (t, blau) => `<w:r><w:rPr>${blau ? `<w:shd w:val="clear" w:color="auto" w:fill="${BLAU}"/>` : ''}<w:lang w:val="de-CH"/></w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`;
     const p = c.xml.lastIndexOf('</w:p>');
     const [a, b] = stueck.legende;
-    zellen[zellen.length - 1] = { ...c, xml: c.xml.slice(0, p) + lauf(textVon(c.xml) ? '     ' : '') + lauf(` Blau: ${a} `, true) + lauf(`   Weiss: ${b}`) + c.xml.slice(p) };
+    zellen[zellen.length - 1] = { ...c, xml: c.xml.slice(0, p) + lauf(textVon(c.xml) ? '     ' : '') + lauf(` Blau: ${a} `, true) + lauf(`   Weiss: ${b}`) + (stueck.reihe.some((x) => x.mitte) ? `${lauf('   ')}<w:r><w:rPr><w:color w:val="D92020"/><w:lang w:val="de-CH"/></w:rPr><w:t>●</w:t></w:r>${lauf(' Mitte')}` : '') + c.xml.slice(p) };
     return { ...zeile, zellen };
   }
 
@@ -196,7 +199,7 @@
 
   /**
    * @param {string} dok        word/document.xml
-   * @param {Array} programm    [{name, reihe:[{name, blau, neuesPaar}], legende:[a,b]|null}] in Spielreihenfolge
+   * @param {Array} programm    [{name, reihe:[{name, blau, neuesPaar, mitte}], legende:[a,b]|null}] in Spielreihenfolge
    * @param {string[]} bekannt  alle Stücknamen der App; was die App nicht kennt, bleibt im Dokument stehen
    */
   function fuelleDokument(dok, programm, bekannt) {
