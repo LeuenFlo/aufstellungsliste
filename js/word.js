@@ -10,6 +10,7 @@
   // Roter Punkt unter dem Namen für die Mitte; feste Zeilenhöhe, damit die Zeile kaum wächst.
   const PUNKT = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="160" w:lineRule="exact"/><w:jc w:val="center"/></w:pPr>'
     + '<w:r><w:rPr><w:color w:val="D92020"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:lang w:val="de-CH"/></w:rPr><w:t>●</w:t></w:r></w:p>';
+  const FUSS = 'word/footer1.xml';
   const DOKUMENT = 'word/document.xml';
   class VorlageFehler extends Error {}
 
@@ -200,7 +201,7 @@
   /**
    * @param {string} dok        word/document.xml
    * @param {Array} programm    [{name, reihe:[{name, blau, neuesPaar, mitte}], legende:[a,b]|null}] in Spielreihenfolge
-   * @param {string[]} bekannt  alle Stücknamen der App; was die App nicht kennt, bleibt im Dokument stehen
+   * @param {string[]} bekannt  alle Stücknamen der App; was nur in der Vorlage steht, fällt weg und wird gemeldet
    */
   function fuelleDokument(dok, programm, bekannt) {
     const stuecke = []; // Textteile und Programmtabellen im Wechsel
@@ -258,18 +259,9 @@
       return { block: b, stueck: s };
     });
     const kennt = new Set(bekannt.map(norm));
-    const leer = [];
-    bloecke.forEach((b, i) => {
-      if (benutzt.has(b) || kennt.has(norm(b.name))) return;
-      leer.push(b.name);
-      const eintrag = { block: b, stueck: null };
-      const davor = plan.findIndex((x) => x.block === bloecke[i - 1]);
-      if (b.ueberschrift.length || davor < 0) plan.push(eintrag);
-      else plan.splice(davor + 1, 0, eintrag);
-    });
+    const weg = bloecke.filter((b) => !benutzt.has(b) && !kennt.has(norm(b.name))).map((b) => b.name);
 
     const zeilenVon = ({ block, stueck }) => {
-      if (!stueck) return block.zeilen;
       const i = block.zeilen.findIndex((z) => z.art === 'reihe');
       if (i < 0) return block.zeilen;
       return block.zeilen.map((z, j) => (j === i ? baueReihe(z, stueck, block.raster) : j === i - 1 ? mitLegende(z, stueck) : z));
@@ -295,20 +287,38 @@
     for (let i = 1; i < stuecke.length; i += 2, k++) {
       if (jeTabelle[k].length) aus += stuecke[i - 1].text + baueTabelle(stuecke[i], jeTabelle[k]);
     }
-    return { dok: aus + dok.slice(ende), neu, leer };
+    return { dok: aus + dok.slice(ende), neu, weg };
   }
 
-  async function erstelle(vorlage, programm, bekannt) {
+  /** Kontaktzeilen der Fusszeile, ohne das fett gedruckte «CLIFFHANGERS». */
+  async function liesFuss(vorlage) {
+    const d = liesZip(vorlage).find((x) => x.name === FUSS);
+    if (!d) return '';
+    const s = new TextDecoder().decode(await entpacke(d));
+    return (s.match(/<w:p[ >][\s\S]*?<\/w:p>/g) || []).map((p) => textVon(p).replace(/^CLIFFHANGERS\s*∙?\s*/, '')).filter((t) => t && !t.includes('{{')).join('\n');
+  }
+
+  async function erstelle(vorlage, programm, bekannt, fuss) {
     const dateien = liesZip(vorlage);
     const d = dateien.find((x) => x.name === DOKUMENT);
     if (!d) throw new VorlageFehler('Das ist keine Word-Datei (.docx).');
     const r = fuelleDokument(new TextDecoder().decode(await entpacke(d)), programm, bekannt);
-    const daten = new TextEncoder().encode(r.dok);
-    Object.assign(d, { daten, art: 0, roh: daten.length, crc: crc32(daten) });
-    return { bytes: schreibZip(dateien), neu: r.neu, leer: r.leer };
+    const ersetze = (datei, text) => {
+      const daten = new TextEncoder().encode(text);
+      Object.assign(datei, { daten, art: 0, roh: daten.length, crc: crc32(daten) });
+    };
+    ersetze(d, r.dok);
+    const f = dateien.find((x) => x.name === FUSS);
+    if (f) {
+      const [eins = '', ...rest] = String(fuss || '').split('\n').map((t) => t.trim()).filter(Boolean);
+      ersetze(f, new TextDecoder().decode(await entpacke(f))
+        .replace('{{KONTAKT1}}', () => (eins ? ` ∙ ${xml(eins)}` : ''))
+        .replace('{{KONTAKT2}}', () => xml(rest.join(' ∙ ') || (eins ? '' : 'www.cliffhangers.ch'))));
+    }
+    return { bytes: schreibZip(dateien), neu: r.neu, weg: r.weg };
   }
 
-  const Word = { erstelle, fuelleDokument, liesZip, schreibZip, entpacke, crc32, VorlageFehler };
+  const Word = { erstelle, liesFuss, fuelleDokument, liesZip, schreibZip, entpacke, crc32, VorlageFehler };
   if (typeof module !== 'undefined' && module.exports) module.exports = Word;
   else global.Word = Word;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

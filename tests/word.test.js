@@ -14,9 +14,9 @@ const s = (name, n = 4) => ({ name, reihe: leute(n), legende: ['x', 'y'] });
 const folge = (d) => [...d.matchAll(/<w:t(?: [^>]*)?>([^<]*)/g)].map((x) => x[1]).filter((x) => /^(Programm|Eins|Zwei|Drei|Vier|Neu|Übergang.*|Zugabe)$/.test(x)).join('|');
 
 test('Word: gleiche Reihenfolge lässt die Vorlage stehen, Stimme A blau', () => {
-  const { dok, neu, leer } = W.fuelleDokument(DOK, [s('eins'), s('Zwei'), s('Drei')], ['Eins', 'Zwei', 'Drei']);
-  assert.equal(folge(dok), 'Programm|Eins|Übergang: Solo zwei|Zwei|Übergang: Solo drei|Drei|Zugabe|Vier');
-  assert.deepEqual([neu, leer], [[], ['Vier']]);
+  const { dok, neu, weg } = W.fuelleDokument(DOK, [s('eins'), s('Zwei'), s('Drei')], ['Eins', 'Zwei', 'Drei']);
+  assert.equal(folge(dok), 'Programm|Eins|Übergang: Solo zwei|Zwei|Übergang: Solo drei|Drei');
+  assert.deepEqual([neu, weg], [[], ['Vier']]);
   assert.ok(dok.startsWith('<w:body><w:p>Kopf</w:p>') && dok.endsWith('<w:p>Ende</w:p></w:body>') && dok.includes('SEITE'));
   assert.equal((dok.match(/<w:tcBorders>|<w:noWrap\/>/g) || []).length, 30);
   assert.match(dok, /w:fill="8DB3E2"\/><w:noWrap\/>(?:(?!<w:tc>).)*P0</);
@@ -56,4 +56,14 @@ test('Word: roter Punkt genau unter den Leuten in der Mitte', () => {
     const mit = dok.match(/<w:tc>[\s\S]*?<\/w:tc>/g).filter((c) => c.includes('●')).map((c) => />(P\d+)</.exec(c)[1]);
     assert.deepEqual(mit, soll);
   }
+});
+test('Word: eingebaute Vorlage ohne Kontaktangaben, Fusszeile kommt aus den Daten', async () => {
+  const fs = require('node:fs');
+  const js = fs.readFileSync(require('node:path').join(__dirname, '../vorlage.js'), 'utf8');
+  const v = new Uint8Array(Buffer.from(/'([A-Za-z0-9+/=]+)'/.exec(js)[1], 'base64'));
+  const teil = async (b, n) => new TextDecoder().decode(await W.entpacke(W.liesZip(b).find((x) => x.name === n)));
+  for (const d of W.liesZip(v).filter((x) => /\.(xml|rels)$/.test(x.name))) assert.doesNotMatch(await teil(v, d.name), /[\w.]+@[\w-]+\.\w|file:\/\/\//, d.name);
+  const text = async (f) => (await teil((await W.erstelle(v, [s('Daschi')], ['Daschi'], f)).bytes, 'word/footer1.xml')).replace(/<[^>]*>/g, '');
+  assert.match(await text('Max & Co ∙ Ort\n000 ∙ x'), /CLIFFHANGERS ∙ Max &amp; Co ∙ Ort000 ∙ x$/);
+  assert.match(await text(undefined), /CLIFFHANGERSwww\.cliffhangers\.ch$/);
 });

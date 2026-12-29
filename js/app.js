@@ -261,43 +261,43 @@
     catch { dialog('Zum Kopieren', el('textarea', { rows: 12, readonly: true, value: text }), [['Schliessen', '']]); }
   }
 
-  // Die Vorlage bleibt im Browser dieses Geräts; sie enthält Kontaktdaten und gehört nicht auf die Webseite.
-  const VORLAGE = 'aufstellungsliste.vorlage';
-  let vorlage = null;
-  function vorlageGemerkt() {
-    if (!vorlage) { try { vorlage = JSON.parse(localStorage.getItem(VORLAGE)); } catch { /* keine */ } }
-    return vorlage;
-  }
-  function waehleVorlage() {
-    return new Promise((fertig) => {
-      const f = el('input', { type: 'file', accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
-      f.oncancel = () => fertig(null);
-      f.onchange = async () => {
-        try {
-          const bytes = new Uint8Array(await f.files[0].arrayBuffer());
-          await W.erstelle(bytes, [], []); // prüft, ob sie passt
-          let s = '';
-          for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
-          vorlage = { name: f.files[0].name, daten: btoa(s) };
-          try { localStorage.setItem(VORLAGE, JSON.stringify(vorlage)); } catch { toast('Die Vorlage ist zu gross, um sie zu merken. Sie gilt nur bis zum Neuladen.'); }
-          fertig(vorlage);
-        } catch (x) {
-          dialog('Vorlage passt nicht', el('p', {}, x instanceof W.VorlageFehler ? x.message : 'Diese Datei konnte ich nicht lesen.'), [['Verstanden', '', 'haupt']]);
-          fertig(null);
-        }
-      };
-      f.click();
+  const FUSSZEILE = 'opt/fusszeile';
+  const ausBase64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+
+  /** Die Vorlage gehört zur Webseite und wird erst beim Export geladen. */
+  function ladeVorlage() {
+    if (window.WORD_VORLAGE) return Promise.resolve(ausBase64(window.WORD_VORLAGE));
+    return new Promise((fertig, fehler) => {
+      const s = el('script', { src: 'vorlage.js?v=8' });
+      s.onload = () => (window.WORD_VORLAGE ? fertig(ausBase64(window.WORD_VORLAGE)) : fehler(new Error('Vorlage leer')));
+      s.onerror = () => { s.remove(); fehler(new Error('Vorlage nicht geladen')); };
+      document.head.append(s);
     });
   }
 
+  /** Früher lag die ganze Vorlage im Browser. Daraus die Kontaktzeile einmal für alle übernehmen. */
+  let uebernommen = false;
+  async function uebernimmFusszeile() {
+    if (uebernommen || !['ok', 'lokal'].includes(S.status)) return;
+    uebernommen = true;
+    if (S.daten.has(FUSSZEILE)) return;
+    try {
+      const alt = JSON.parse(localStorage.getItem('aufstellungsliste.vorlage'));
+      const text = alt && await W.liesFuss(ausBase64(alt.daten));
+      if (text && !S.daten.has(FUSSZEILE)) S.setze({ [FUSSZEILE]: text.slice(0, 500) });
+    } catch { /* keine alte Vorlage */ }
+  }
+
+  async function fusszeileBearbeiten() {
+    const feld = el('textarea', { rows: 3, maxlength: 500, value: S.daten.get(FUSSZEILE) || '', placeholder: 'Name ∙ Strasse ∙ Ort\nTelefon ∙ E-Mail ∙ Webseite' });
+    const r = await dialog('Kontakt in der Word-Fusszeile', el('div', {}, feldMit('Erste Zeile: Name und Adresse, zweite Zeile: Telefon, E-Mail, Webseite', feld),
+      el('p', { class: 'leise', style: 'margin-top:.5rem' }, 'Gilt für alle und ist nur mit Teamcode sichtbar.')), [['Speichern', 'ja', 'haupt'], ['Abbrechen', '']]);
+    if (r === 'ja') S.setze({ [FUSSZEILE]: feld.value.trim() || null });
+  }
+
   async function wordErstellen() {
-    let v = vorlageGemerkt();
-    if (!v) {
-      if (await dialog('Word-Vorlage wählen', el('p', {}, 'Wähle einmal eure Showinfo-Vorlage (.docx). Dieses Gerät merkt sie sich, sie wird nirgends hochgeladen.'), [['Datei wählen', 'ja', 'haupt'], ['Abbrechen', '']]) !== 'ja') return;
-      v = await waehleVorlage();
-      if (!v) return;
-      zeige();
-    }
+    let v;
+    try { v = await ladeVorlage(); } catch { toast('Die Word-Vorlage konnte nicht geladen werden. Bist du online?'); return; }
     const programm = modell.ablauf.map((e) => {
       const ohne = e.stueck.art === 'ohne';
       const paarStart = new Set();
@@ -309,20 +309,21 @@
       };
     });
     try {
-      const r = await W.erstelle(Uint8Array.from(atob(v.daten), (c) => c.charCodeAt(0)), programm, [...modell.stuecke.values()].map((s) => s.name));
+      const r = await W.erstelle(v, programm, [...modell.stuecke.values()].map((s) => s.name), S.daten.get(FUSSZEILE));
       const a = el('a', { href: URL.createObjectURL(new Blob([r.bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })), download: `Showinfo_${new Date().toLocaleDateString('sv-SE')}.docx` });
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       const ohneLeute = programm.filter((s) => !s.reihe.length).map((s) => s.name);
       const hinweise = [
-        r.leer.length ? `${r.leer.join(', ')} steht in der Vorlage, aber nicht in der App, und bleibt leer.` : '',
+        r.weg.length ? `${r.weg.join(', ')} gibt es auf der Webseite nicht und fehlt darum im Dokument. Lege es als Stück an, wenn ihr es spielt.` : '',
         r.neu.length ? `${r.neu.join(', ')} fehlt in der Vorlage. Ich habe es ergänzt, Dauer und Schlegel musst du eintragen.` : '',
+        S.daten.get(FUSSZEILE) ? '' : 'In der Fusszeile fehlt noch der Kontakt. Eintragen kannst du ihn unter «Word-Fusszeile».',
         ohneLeute.length ? `${[...new Set(ohneLeute)].join(', ')} hat noch keine Aufstellung.` : '',
       ].filter(Boolean);
       if (hinweise.length) dialog('Word-Dokument erstellt', el('div', {}, hinweise.map((t) => el('p', { style: 'margin-bottom:.5rem' }, t))), [['Verstanden', '', 'haupt']]);
       else toast('Word-Dokument erstellt.');
     } catch (x) {
-      dialog('Das hat nicht geklappt', el('p', {}, x instanceof W.VorlageFehler ? x.message : 'Das Word-Dokument konnte nicht erstellt werden. Wähle die Vorlage neu.'), [['Verstanden', '', 'haupt']]);
+      dialog('Das hat nicht geklappt', el('p', {}, x instanceof W.VorlageFehler ? x.message : 'Das Word-Dokument konnte nicht erstellt werden. Lade die Seite neu und versuche es nochmals.'), [['Verstanden', '', 'haupt']]);
     }
   }
 
@@ -542,8 +543,8 @@
       el('details', { class: 'hilfe', open: hilfeOffen || null, ontoggle: (ev) => { hilfeOffen = ev.target.open; } },
         el('summary', { 'data-fokus': 'hilfe' }, 'So schreibst du Änderungen'),
         el('dl', {}, [['SBe b', 'spielt hier Stimme B'], ['MZw raus', 'setzt aus'], ['SBe tauscht mit MZw', 'Stimmen tauschen'], ['XYz statt SBe', 'springt ein'], ['XYz a 175', 'neu dabei, Stimme A, 175 cm']].map(([x, y]) => [el('dt', {}, x), el('dd', {}, y)])),
-        el('p', { class: 'leise' }, 'Mehrere mit Komma trennen. Oder tippe eine Person in der Reihe an. ←3 heisst: 3 Plätze weiter links als im Stück davor.'),
-        vorlageGemerkt() ? el('p', { class: 'leise' }, `Word-Vorlage: ${vorlageGemerkt().name} `, knopf('Andere wählen', async () => { if (await waehleVorlage()) zeige(); }, { class: 'textknopf' })) : ''));
+        el('p', { class: 'leise' }, 'Mehrere mit Komma trennen. Oder tippe eine Person in der Reihe an. ←3 heisst: 3 Plätze weiter links als im Stück davor.')),
+      el('p', { class: 'leise' }, `Word-Fusszeile: ${(S.daten.get(FUSSZEILE) || 'noch kein Kontakt').split('\n')[0]} `, knopf(S.daten.get(FUSSZEILE) ? 'Ändern' : 'Kontakt eintragen', fusszeileBearbeiten, { class: 'textknopf', 'data-fokus': 'fusszeile' })));
 
     m.ablauf.forEach((e, i) => fuelleKarte(karten.teile[i], e, i));
 
@@ -729,6 +730,8 @@
     const anmeldung = !!document.querySelector('.anmeldung');
     if (datenAnders || S.status === 'code' || anmeldung || document.querySelector('.laedt')) zeige();
     else zeigeKopf();
+    uebernimmFusszeile();
   }, ausStartdaten());
   zeige();
+  uebernimmFusszeile();
 })();

@@ -34,9 +34,11 @@ Wird `Code.gs` später geändert: **Bereitstellungen verwalten → Bearbeiten �
 2. Oben die Initialen aller Anwesenden eingeben. Danach erscheint die Aufstellung für jedes Stück.
 3. Bei den Stücken Änderungen hinschreiben, falls es welche gibt.
 
-4. **Word-Dokument erstellen** setzt die Aufstellungen in eure Showinfo-Vorlage ein. Beim ersten Mal die Vorlage wählen, danach merkt sie sich das Gerät. Sie wird nirgends hochgeladen.
+4. **Word-Dokument erstellen** lädt die fertige Showinfo herunter. Die Vorlage ist eingebaut, es muss nichts ausgewählt werden.
 
-Im Word ist Stimme A blau und Stimme B weiss. Kopf, Perkussion, Dauer und Übergänge bleiben, wie sie in der Vorlage stehen. Die Stücke folgen der Reihenfolge in der App und werden über den Namen gefunden, er muss also gleich lauten. Steht ein Stück nur in der Vorlage, bleibt es leer drin.
+Im Word ist Stimme A blau und Stimme B weiss. Massgebend ist die Webseite: Stücke und Reihenfolge kommen von dort. Kopf, Perkussion, Dauer und Übergänge kommen aus der Vorlage, gefunden über den Namen des Stücks. Was nur in der Vorlage steht, fällt weg und wird gemeldet.
+
+Die Vorlage liegt öffentlich in `vorlage.js`, ohne Kontaktangaben. Die Kontaktzeile der Fusszeile steht im Google Sheet und wird auf der Webseite unter «Word-Fusszeile» bearbeitet. Neue Vorlage einbauen: `python3 -I werkzeuge/vorlage.py Vorlage.docx`, danach die Versionsnummer `?v=` in `index.html` und `js/app.js` erhöhen.
 
 ## Änderungen bei einem Stück
 
