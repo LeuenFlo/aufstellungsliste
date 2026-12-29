@@ -296,14 +296,25 @@
 
   // ------------------------------------------------------------------ Kopf
 
+  const ZEICHEN = {
+    aufstellung: '<path d="M3 19h18M5 15V8M9.7 15V6M14.3 15V8M19 15V6"/>',
+    stuecke: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    personen: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-4 3-6 6.5-6s6 2 6.5 6M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5c2 .8 3.200 2.600 3.500 5.500"/>',
+  };
+  function zeichen(id) {
+    const s = el('span', { 'aria-hidden': 'true', style: 'display:flex' });
+    s.innerHTML = `<svg viewBox="0 0 24 24">${ZEICHEN[id]}</svg>`;
+    return s;
+  }
+
   function zeigeKopf() {
     $('reiter').replaceChildren(...[['aufstellung', 'Aufstellung'], ['stuecke', 'Stücke & Stimmen'], ['personen', 'Personen']].map(([id, t]) =>
-      knopf(t, () => { reiter = id; karten = null; zeige(); window.scrollTo(0, 0); }, { 'aria-current': reiter === id ? 'page' : null, 'data-fokus': `reiter-${id}` })));
+      knopf([zeichen(id), t], () => { reiter = id; karten = null; zeige(); window.scrollTo(0, 0); }, { 'aria-current': reiter === id ? 'page' : null, 'data-fokus': `reiter-${id}` })));
     const st = S.status;
     const s = $('status');
     s.className = st;
     s.textContent = {
-      lokal: 'Nur auf diesem Gerät gespeichert', code: 'Nicht angemeldet', laden: 'Wird gespeichert …', ok: 'Mit Google Sheet synchron',
+      lokal: 'Nur auf diesem Gerät', code: 'Nicht angemeldet', laden: 'Wird gespeichert …', ok: 'Synchron',
       wartet: S.offen ? 'Keine Verbindung – Änderungen warten' : 'Keine Verbindung', leer: 'Google Sheet ist leer', einrichtung: 'Backend nicht fertig',
     }[st];
     const h = $('hinweis');
@@ -357,12 +368,12 @@
   function fuelleKarte(t, e, i) {
     const p = e.plan;
     const st = e.stueck;
-    t.kopf.replaceChildren(el('span', { class: 'nr' }, `${i + 1}.`), el('h2', {}, st.name),
-      el('span', { class: 'leise' }, st.art === 'ohne' ? `${e.bes.a.length} ${e.bes.a.length === 1 ? 'Person' : 'Personen'}, keine Stimmen` : `${e.bes.a.length} A, ${e.bes.b.length} B`),
+    t.kopf.replaceChildren(el('span', { class: 'nr' }, String(i + 1)), el('div', { class: 'titel' }, el('h2', {}, st.name),
+      el('span', { class: 'leise' }, st.art === 'ohne' ? `${e.bes.a.length} ${e.bes.a.length === 1 ? 'Person' : 'Personen'}, keine Stimmen` : `${e.bes.a.length} A, ${e.bes.b.length} B`)),
       el('span', { class: 'zeile schub' },
-        knopf('↑', () => verschiebe(i, -1), { disabled: i === 0, 'aria-label': `${st.name} nach oben`, 'data-fokus': `hoch-${e.id}` }),
-        knopf('↓', () => verschiebe(i, 1), { disabled: i === modell.ablauf.length - 1, 'aria-label': `${st.name} nach unten`, 'data-fokus': `runter-${e.id}` }),
-        knopf('Entfernen', async () => { if (await frage('Aus dem Ablauf nehmen?', `${st.name} bleibt unter «Stücke & Stimmen» erhalten.`, 'Entfernen')) S.setze({ [`ablauf/${e.id}`]: null, [`aend/${e.id}`]: null }); }, { 'aria-label': `${st.name} aus dem Ablauf entfernen` })));
+        knopf('↑', () => verschiebe(i, -1), { class: 'still', title: 'Nach oben', disabled: i === 0, 'aria-label': `${st.name} nach oben`, 'data-fokus': `hoch-${e.id}` }),
+        knopf('↓', () => verschiebe(i, 1), { class: 'still', title: 'Nach unten', disabled: i === modell.ablauf.length - 1, 'aria-label': `${st.name} nach unten`, 'data-fokus': `runter-${e.id}` }),
+        knopf('✕', async () => { if (await frage('Aus dem Ablauf nehmen?', `${st.name} bleibt unter «Stücke & Stimmen» erhalten.`, 'Entfernen')) S.setze({ [`ablauf/${e.id}`]: null, [`aend/${e.id}`]: null }); }, { class: 'still', title: 'Aus dem Ablauf entfernen', 'aria-label': `${st.name} aus dem Ablauf entfernen` })));
     if (!t.feld.dataset.tippt && t.feld.value.trim() !== e.text.trim()) t.feld.value = e.text;
     t.meldungen.replaceChildren(...e.bes.meldungen.map((m) => el('li', { class: m.ok ? null : 'nein' }, m.text)));
 
@@ -379,7 +390,7 @@
     } else reihe = el('ol', { class: `reihe${r.length <= 30 && r.every((x) => x.name.length <= 4) ? ' einzeilig' : ''}` }, r.map((x, j) => chip(e, x, j + 1)));
 
     t.ergebnis.replaceChildren(...[
-      r.length ? el('div', {}, reihe, el('div', { class: 'enden' }, el('span', {}, 'links, gross'), el('span', {}, 'klein, rechts')))
+      r.length ? el('div', { class: 'buehne' }, reihe, el('div', { class: 'enden' }, el('span', {}, '← links, gross'), el('span', {}, 'klein, rechts →')))
         : el('div', { class: 'meldung' }, st.stamm.size ? 'Von dieser Besetzung ist niemand anwesend. ' : 'Hier sind noch keine Stimmen eingetragen. ',
           knopf('Stimmen eintragen', () => { stueckOffen = st.id; reiter = 'stuecke'; zeige(); window.scrollTo(0, 0); }, { class: 'textknopf' })),
       p.problem && r.length ? el('p', { class: 'meldung' }, p.problem) : null,
@@ -392,10 +403,10 @@
       bank.length ? el('details', { class: 'bank-box keindruck', open: t.bankOffen || null, ontoggle: (ev) => { t.bankOffen = ev.target.open; } }, el('summary', { class: 'leise' }, `Anwesend, spielt hier nicht (${bank.length})`),
         el('div', { class: 'bank', style: 'margin-top:.5rem' }, bank.map((n) => knopf(n, () => personDialog(e, n), { 'data-fokus': `bank-${e.id}-${n}` })))) : null,
     ].filter(Boolean));
-    t.ergebnis.style.cssText = 'display:grid;gap:.8rem;grid-template-columns:minmax(0,1fr)';
   }
 
   let anwesendOffen = false;
+  let hilfeOffen = false;
 
   function baueWer() {
     const t = {};
@@ -424,7 +435,7 @@
     }
     const { fremd } = leseTeilnehmende(t.feld.value);
     t.rest.replaceChildren(...[
-      el('p', { class: dabei.length ? null : 'leise', role: 'status' }, dabei.length ? `${dabei.length} ${dabei.length === 1 ? 'Person' : 'Personen'} dabei` : 'Sobald du Initialen eingibst, erscheint die Aufstellung.'),
+      el('p', { class: dabei.length ? null : 'leise', role: 'status' }, dabei.length ? [el('strong', {}, String(dabei.length)), dabei.length === 1 ? ' Person dabei' : ' Personen dabei'] : 'Sobald du Initialen eingibst, erscheint die Aufstellung.'),
       fremd.length ? el('p', { class: 'meldung' }, `Kenne ich nicht: ${fremd.join(', ')}. Schreibweise prüfen oder unter «Personen» erfassen.`) : null,
       el('details', { open: anwesendOffen || null, ontoggle: (ev) => { anwesendOffen = ev.target.open; } },
         el('summary', { 'data-fokus': 'anwesend' }, 'Oder aus der Liste antippen'),
@@ -453,11 +464,15 @@
     const regler = el('input', { type: 'range', min: 0, max: 100, step: 5, value: m.gewicht, 'aria-label': 'Gewichtung: wenig umstellen bis nach Grösse', 'data-fokus': 'regler',
       onchange: (ev) => S.setze({ 'opt/gewicht': Number(ev.target.value) }) });
     $('oben').replaceChildren(
-      el('div', { class: 'regler' }, el('span', {}, 'Wenig umstellen'), regler, el('span', {}, 'Nach Grösse')),
-      ohneGroesse.length ? el('p', { class: 'leise' }, `Ohne Grösse und darum frei eingeteilt: ${ohneGroesse.join(', ')}. `, knopf('Grössen eintragen', () => { reiter = 'personen'; zeige(); }, { class: 'textknopf' })) : '',
-      el('p', { class: 'leise' }, 'Bei jedem Stück kannst du Änderungen hinschreiben, z. B. «SBe b», «MZw raus», «SBe tauscht mit MZw», «XYz statt SBe» oder für jemand Neues «XYz a 175». Oder eine Person in der Reihe antippen. ←3 heisst: 3 Plätze weiter links als im Stück davor.'),
-      el('div', { class: 'zeile' }, knopf('Word-Dokument erstellen', wordErstellen, { class: 'haupt' }), knopf('Drucken', () => window.print()), knopf('Als Text kopieren', kopieren), knopf('Neuer Auftritt …', neuerAuftritt)),
-      vorlageGemerkt() ? el('p', { class: 'leise' }, `Word-Vorlage: ${vorlageGemerkt().name} `, knopf('Andere Vorlage wählen', async () => { if (await waehleVorlage()) zeige(); }, { class: 'textknopf' })) : '');
+      el('div', { class: 'werkzeug' },
+        el('div', { class: 'regler' }, el('span', {}, 'Wenig umstellen'), el('span', {}, 'Nach Grösse'), regler),
+        el('div', { class: 'zeile' }, knopf('Word-Dokument erstellen', wordErstellen, { class: 'haupt' }), knopf('Drucken', () => window.print()), knopf('Als Text kopieren', kopieren), knopf('Neuer Auftritt …', neuerAuftritt))),
+      ohneGroesse.length ? el('p', { class: 'leise' }, `Ohne Grösse, darum frei eingeteilt: ${ohneGroesse.join(', ')}. `, knopf('Grössen eintragen', () => { reiter = 'personen'; zeige(); window.scrollTo(0, 0); }, { class: 'textknopf' })) : '',
+      el('details', { class: 'hilfe', open: hilfeOffen || null, ontoggle: (ev) => { hilfeOffen = ev.target.open; } },
+        el('summary', { 'data-fokus': 'hilfe' }, 'So schreibst du Änderungen'),
+        el('dl', {}, [['SBe b', 'spielt hier Stimme B'], ['MZw raus', 'setzt aus'], ['SBe tauscht mit MZw', 'Stimmen tauschen'], ['XYz statt SBe', 'springt ein'], ['XYz a 175', 'neu dabei, Stimme A, 175 cm']].map(([x, y]) => [el('dt', {}, x), el('dd', {}, y)])),
+        el('p', { class: 'leise' }, 'Mehrere mit Komma trennen. Oder tippe eine Person in der Reihe an. ←3 heisst: 3 Plätze weiter links als im Stück davor.'),
+        vorlageGemerkt() ? el('p', { class: 'leise' }, `Word-Vorlage: ${vorlageGemerkt().name} `, knopf('Andere wählen', async () => { if (await waehleVorlage()) zeige(); }, { class: 'textknopf' })) : ''));
 
     m.ablauf.forEach((e, i) => fuelleKarte(karten.teile[i], e, i));
 
