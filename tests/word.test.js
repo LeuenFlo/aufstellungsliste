@@ -1,0 +1,50 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const W = require('../js/word.js');
+
+const zelle = (t, span, fill) => `<w:tc><w:tcPr><w:tcW w:w="${span * 100}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}</w:tcPr><w:p>${t ? `<w:r><w:t>${t}</w:t></w:r>` : ''}</w:p></w:tc>`;
+const zeile = (...z) => `<w:tr>${z.join('')}</w:tr>`;
+const stueck = (n) => zeile(zelle(n, 4, 'C6D9F1'), zelle('3', 6, 'C6D9F1')) + zeile(zelle('Trommel', 4), zelle('Text', 6)) + zeile(...Array(10).fill(zelle('', 1)));
+const ueber = (t) => zeile(zelle(t, 10, 'D9D9D9'));
+const tab = (...z) => `<w:tbl><w:tblPr><w:tblW w:w="1000" w:type="dxa"/><w:tblLook w:val="0"/></w:tblPr><w:tblGrid>${'<w:gridCol w:w="100"/>'.repeat(10)}</w:tblGrid>${z.join('')}</w:tbl>`;
+const DOK = `<w:body><w:p>Kopf</w:p>${tab(ueber('Programm'), stueck('Eins'), ueber('Übergang: Solo zwei'), stueck('Zwei'), ueber('Übergang: Solo drei'))}<w:p>SEITE</w:p>${tab(stueck('Drei'), ueber('Zugabe'), stueck('Vier'))}<w:p>Ende</w:p></w:body>`;
+const leute = (n) => Array.from({ length: n }, (_, i) => ({ name: `P${i}`, blau: i % 2 === 0 }));
+const s = (name, n = 4) => ({ name, reihe: leute(n), legende: ['x', 'y'] });
+const folge = (d) => [...d.matchAll(/<w:t(?: [^>]*)?>([^<]*)/g)].map((x) => x[1]).filter((x) => /^(Programm|Eins|Zwei|Drei|Vier|Neu|Übergang.*|Zugabe)$/.test(x)).join('|');
+
+test('Word: gleiche Reihenfolge lässt die Vorlage stehen, Stimme A blau', () => {
+  const { dok, neu, leer } = W.fuelleDokument(DOK, [s('eins'), s('Zwei'), s('Drei')], ['Eins', 'Zwei', 'Drei']);
+  assert.equal(folge(dok), 'Programm|Eins|Übergang: Solo zwei|Zwei|Übergang: Solo drei|Drei|Zugabe|Vier');
+  assert.deepEqual([neu, leer], [[], ['Vier']]);
+  assert.ok(dok.startsWith('<w:body><w:p>Kopf</w:p>') && dok.endsWith('<w:p>Ende</w:p></w:body>') && dok.includes('SEITE'));
+  assert.equal((dok.match(/<w:tcBorders>|<w:noWrap\/>/g) || []).length, 30);
+  assert.match(dok, /w:fill="8DB3E2"\/><w:noWrap\/>(?:(?!<w:tc>).)*P0</);
+  assert.doesNotMatch(dok, /w:fill="8DB3E2"\/><w:noWrap\/>(?:(?!<w:tc>).)*P1</);
+});
+test('Word: umstellen, weglassen, wiederholen, ergänzen', () => {
+  const alle = ['Eins', 'Zwei', 'Drei', 'Vier', 'Neu'];
+  assert.equal(folge(W.fuelleDokument(DOK, [s('Zwei'), s('Neu'), s('Eins'), s('Zwei')], alle).dok), 'Programm|Zwei|Neu|Eins|Zwei');
+  const kurz = W.fuelleDokument(DOK, [s('Eins')], alle).dok;
+  assert.ok(!kurz.includes('SEITE'), 'keine leere Seite');
+  assert.throws(() => W.fuelleDokument('<w:body/>', [], []), W.VorlageFehler);
+});
+test('Word: mehr Leute als Kästchen, Raster bleibt stimmig', () => {
+  const { dok } = W.fuelleDokument(DOK, [s('Eins', 13), s('Zwei', 10), s('Drei', 0)], ['Eins', 'Zwei', 'Drei', 'Vier']);
+  for (const t of dok.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g)) {
+    const g = [...t.matchAll(/<w:gridCol w:w="(\d+)"/g)].map((x) => Number(x[1]));
+    assert.equal(g.reduce((a, b) => a + b), 1000);
+    for (const z of t.match(/<w:tr>[\s\S]*?<\/w:tr>/g)) {
+      const n = z.match(/<w:tc>[\s\S]*?<\/w:tc>/g).reduce((a, c) => a + Number((/gridSpan w:val="(\d+)"/.exec(c) || [0, 1])[1]), 0);
+      assert.equal(n, g.length);
+    }
+  }
+  for (let i = 0; i < 13; i++) assert.ok(dok.includes(`>P${i}<`));
+});
+test('Word: ZIP hin und zurück, Sonderzeichen', async () => {
+  const roh = new TextEncoder().encode(DOK);
+  const zip = W.schreibZip([{ name: 'word/document.xml', art: 0, crc: W.crc32(roh), roh: roh.length, daten: roh }]);
+  const { bytes } = await W.erstelle(zip, [{ name: 'Eins', reihe: [{ name: 'A<&', blau: true }], legende: null }], ['Eins']);
+  assert.ok(new TextDecoder().decode(W.liesZip(bytes)[0].daten).includes('A&lt;&amp;'));
+  await assert.rejects(W.erstelle(new Uint8Array(50), [], []), W.VorlageFehler);
+});

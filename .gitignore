@@ -1,0 +1,6 @@
+# Personendaten (Kürzel und Körpergrössen) – nicht veröffentlichen
+startdaten.js
+*.docx
+aufstellung-sicherung-*.json
+.claude/
+.DS_Store

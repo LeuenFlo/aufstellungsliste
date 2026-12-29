@@ -1,0 +1,618 @@
+/* Oberfläche der Aufstellungsliste */
+(function () {
+  'use strict';
+  const S = window.Speicher;
+  const L = window.Logik;
+  const W = window.Word;
+  const $ = (id) => document.getElementById(id);
+
+  let reiter = 'aufstellung';
+  let stueckOffen = null;
+  let karten = null;       // {signatur, teile: Map<ablaufId, Elemente>}
+  let modell = null;
+  let letzterPlan = {};
+
+  // ------------------------------------------------------------------ Helfer
+
+  function el(tag, attr, ...kinder) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attr || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (k === 'value') e.value = v;
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    e.append(...kinder.flat(3).filter((x) => x !== null && x !== undefined && x !== false));
+    return e;
+  }
+  const knopf = (text, onclick, attr) => el('button', { type: 'button', onclick, ...attr }, text);
+  const neueId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const vergleiche = (x, y) => x.localeCompare(y, 'de-CH');
+
+  let toastTimer;
+  function toast(text) {
+    $('toast').textContent = text;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 4500);
+  }
+
+  /** Dialog; löst mit dem value des gedrückten Knopfs auf ('' = abgebrochen). */
+  function dialog(titel, inhalt, knoepfe) {
+    return new Promise((fertig) => {
+      const d = el('dialog');
+      d.append(el('form', { method: 'dialog' }, el('h2', {}, titel), inhalt,
+        el('div', { class: 'zeile' }, knoepfe.map(([text, wert, klasse]) => el('button', { value: wert, class: klasse }, text)))));
+      d.onclose = () => { d.remove(); fertig(d.returnValue); };
+      document.body.append(d);
+      d.showModal();
+    });
+  }
+  const frage = async (titel, text, ja) => (await dialog(titel, el('p', {}, text), [[ja, 'ja', 'haupt'], ['Abbrechen', '']])) === 'ja';
+
+  function putzeName(roh) {
+    return String(roh).replace(/[/,;:=()<>!.&\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  }
+  /** Prüft einen neuen Namen; liefert eine Fehlermeldung oder null. */
+  function nameUngueltig(name, ausser) {
+    if (!name) return 'Bitte einen Namen eingeben.';
+    if (name.split(' ').some(L.istStichwort) || /^[-+]/.test(name)) return `«${name}» geht nicht als Name, weil es bei den Änderungen eine Bedeutung hat.`;
+    const gibts = [...modell.personen.keys()].find((n) => n !== ausser && n.toLowerCase() === name.toLowerCase());
+    return gibts ? `${gibts} gibt es schon.` : null;
+  }
+
+  // ------------------------------------------------------------------ Daten → Modell
+
+  function ausStartdaten() {
+    const d = window.STARTDATEN;
+    const o = {};
+    if (!d) return o;
+    for (const [n, h] of Object.entries(d.personen)) o[`person/${n}`] = { h };
+    for (const s of d.stuecke) {
+      o[`stueck/${s.id}`] = { name: s.name, art: s.art, la: s.la, lb: s.lb };
+      for (const v of ['a', 'b']) for (const n of s[v].split(' ').filter(Boolean)) o[`stimme/${s.id}/${n}`] = v;
+    }
+    d.ablauf.forEach((s, i) => { o[`ablauf/start${i + 1}`] = { s, pos: i + 1 }; });
+    return o;
+  }
+
+  function berechne() {
+    const personen = new Map();
+    const stuecke = new Map();
+    const ablauf = [];
+    const da = new Map();
+    const stimmen = [];
+    for (const [k, v] of S.daten) {
+      const [typ, id, ...rest] = k.split('/');
+      if (typ === 'person') personen.set(id, v && Number(v.h) > 0 ? Number(v.h) : null);
+      else if (typ === 'da') da.set(id, v === true);
+      else if (typ === 'stueck' && v) stuecke.set(id, { id, name: String(v.name || 'Ohne Namen'), art: ['bloecke', 'ohne'].includes(v.art) ? v.art : 'wechsel', la: String(v.la || ''), lb: String(v.lb || ''), stamm: new Map() });
+      else if (typ === 'ablauf' && v) ablauf.push({ id, s: v.s, pos: Number(v.pos) || 0 });
+      else if (typ === 'stimme' && (v === 'a' || v === 'b')) stimmen.push([id, rest.join('/'), v]);
+    }
+    for (const [sid, name, v] of stimmen) stuecke.get(sid)?.stamm.set(name, v);
+    const istDa = (n) => da.get(n) === true;
+    const liste = ablauf.filter((e) => stuecke.has(e.s)).sort((x, y) => x.pos - y.pos || (x.id < y.id ? -1 : 1));
+    const g = S.daten.get('opt/gewicht');
+    const gewicht = typeof g === 'number' ? g : 25;
+    for (const e of liste) {
+      e.stueck = stuecke.get(e.s);
+      e.text = String(S.daten.get(`aend/${e.id}`) || '');
+      e.bes = L.besetzung(e.stueck.stamm, personen, istDa, e.text, e.stueck.art === 'ohne');
+    }
+    // Nur neu rechnen, wenn sich etwas geändert hat, das die Aufstellung betrifft.
+    const schluessel = JSON.stringify([gewicht, liste.map((e) => [e.stueck.art, ...[e.bes.a, e.bes.b].map((v) => v.map((n) => [n, e.bes.groessen.get(n)]))])]);
+    if (letzterPlan.schluessel !== schluessel) {
+      letzterPlan = { schluessel, plan: L.optimiere(liste.map((e) => ({ a: e.bes.a, b: e.bes.b, groessen: e.bes.groessen, art: e.stueck.art })), gewicht) };
+    }
+    const { plan } = letzterPlan;
+    liste.forEach((e, i) => { e.plan = plan[i]; });
+    const namen = [...personen.keys()].sort(vergleiche);
+    modell = { personen, namen, stuecke, ablauf: liste, istDa, gewicht };
+  }
+
+  // ------------------------------------------------------------------ Aktionen
+
+  /** Überall «alt» durch «neu» ersetzen (Umbenennen, Tippfehler in Besetzungen). */
+  function ersetzePerson(alt, neu) {
+    const o = {};
+    for (const [k, v] of S.daten) {
+      const t = k.split('/');
+      if (t[0] === 'stimme' && t.slice(2).join('/') === alt) {
+        o[k] = null;
+        if (!S.daten.has(`stimme/${t[1]}/${neu}`)) o[`stimme/${t[1]}/${neu}`] = v;
+      }
+      if (t[0] === 'aend' && String(v).includes(alt)) {
+        const muster = alt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        o[k] = String(v).replace(new RegExp(`(^|[\\s,;+-])${muster}(?=$|[\\s,;:.])`, 'g'), (_, vor) => vor + neu);
+      }
+    }
+    return o;
+  }
+
+  /** Klick auf eine Person schreibt die Änderung ins Textfeld des Stücks. */
+  function schreibeAenderung(e, name, wahl) {
+    const allein = (t) => {
+      const r = L.leseAenderungen(t, [...modell.namen, ...e.stueck.stamm.keys(), name]);
+      return r.aktionen.length === 1 && !r.fehler.length && r.aktionen[0].name === name && ['a', 'b', 'raus', 'wechsel', 'dabei'].includes(r.aktionen[0].art);
+    };
+    const teile = e.text.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean).filter((t) => !allein(t));
+    if (wahl !== 'normal') {
+      const h = !modell.personen.has(name) && e.bes.groessen.get(name);
+      teile.push(`${name} ${wahl}${h ? ' ' + h : ''}`);
+    }
+    S.setze({ [`aend/${e.id}`]: teile.join(', ') || null });
+  }
+
+  async function personDialog(e, name) {
+    const aktuell = e.bes.a.includes(name) ? 'a' : e.bes.b.includes(name) ? 'b' : 'raus';
+    const wahl = await dialog(`${name} in ${e.stueck.name}`,
+      el('p', { class: 'leise' }, 'Gilt nur für diesen Auftritt und nur für dieses Stück.'),
+      [...(e.stueck.art === 'ohne' ? [['Spielt mit', 'a']] : [['Stimme A', 'a'], ['Stimme B', 'b']]), ['Setzt aus', 'raus']].filter((x) => x[1] !== aktuell)
+        .concat(e.bes.betroffen.has(name) ? [['Wie gewohnt', 'normal']] : [], [['Abbrechen', '']]));
+    const frisch = modell.ablauf.find((x) => x.id === e.id);
+    if (wahl && frisch) schreibeAenderung(frisch, name, wahl);
+  }
+
+  async function dauerhaft(e) {
+    if (!await frage('Dauerhaft übernehmen?', `Die Änderungen werden zur normalen Besetzung von ${e.stueck.name}, auch für künftige Auftritte.`, 'Übernehmen')) return;
+    const o = { [`aend/${e.id}`]: null };
+    for (const name of e.bes.betroffen) {
+      const v = e.bes.a.includes(name) ? 'a' : e.bes.b.includes(name) ? 'b' : null;
+      o[`stimme/${e.s}/${name}`] = v;
+      if (v && !modell.personen.has(name)) o[`person/${name}`] = { h: e.bes.groessen.get(name) || null };
+    }
+    S.setze(o);
+    toast(`${e.stueck.name}: Besetzung angepasst.`);
+  }
+
+  function verschiebe(i, richtung) {
+    // Alle Positionen neu durchzählen, damit doppelte Positionen (gleichzeitiges Einfügen) nicht blockieren.
+    const l = modell.ablauf.slice();
+    [l[i], l[i + richtung]] = [l[i + richtung], l[i]];
+    S.setze(Object.fromEntries(l.map((e, n) => [`ablauf/${e.id}`, { s: e.s, pos: n + 1 }])));
+  }
+  const naechstePos = () => Math.max(0, ...modell.ablauf.map((e) => e.pos)) + 1;
+
+  /** Initialen aus dem Feld «Wer ist dabei?»; Komma, Zeilenumbruch oder Leerschlag trennen. */
+  function leseTeilnehmende(text) {
+    const finde = (n) => (modell.personen.has(n) ? n : modell.namen.find((x) => x.toLowerCase() === n.toLowerCase()));
+    const dabei = new Set();
+    const fremd = new Set();
+    for (const teil of text.split(/[,;\n]/).map(putzeName).filter(Boolean)) {
+      if (finde(teil)) { dabei.add(finde(teil)); continue; }
+      const woerter = teil.split(' ');
+      for (let a = 0; a < woerter.length;) {
+        let b = woerter.length;
+        while (b > a && !finde(woerter.slice(a, b).join(' '))) b--;
+        if (b > a) { dabei.add(finde(woerter.slice(a, b).join(' '))); a = b; } else fremd.add(woerter[a++]);
+      }
+    }
+    return { dabei, fremd: [...fremd] };
+  }
+
+  async function neuerAuftritt() {
+    if (!await frage('Neuer Auftritt?', 'Die Initialen und alle Änderungen bei den Stücken werden gelöscht. Stücke, Reihenfolge und Stimmen bleiben.', 'Zurücksetzen')) return;
+    if (karten) karten.wer.feld.value = '';
+    S.setze(Object.fromEntries([...S.daten.keys()].filter((k) => /^(aend|da)\//.test(k)).map((k) => [k, null])));
+  }
+
+  async function kopieren() {
+    const text = modell.ablauf.map((e, i) => {
+      const r = e.plan.reihe;
+      let zeile;
+      if (e.plan.bloecke) {
+        let p = 0;
+        const b = e.plan.bloecke.map((n) => { const t = r.slice(p, p + n); p += n; return `${t[0].stimme.toUpperCase()}[${t.map((x) => x.name).join(' ')}]`; });
+        zeile = b.map((x, n) => x + (n % 2 && n < b.length - 1 ? '  |' : '')).join(' ');
+      } else zeile = r.map((x) => (e.stueck.art === 'ohne' ? x.name : `${x.name} (${x.stimme})`)).join(', ');
+      return `${i + 1}. ${e.stueck.name}\n${zeile || '(noch keine Stimmen)'}`;
+    }).join('\n\n');
+    try { await navigator.clipboard.writeText(text); toast('Aufstellung kopiert.'); }
+    catch { dialog('Zum Kopieren', el('textarea', { rows: 12, readonly: true, value: text }), [['Schliessen', '']]); }
+  }
+
+  // Die Vorlage bleibt im Browser dieses Geräts; sie enthält Kontaktdaten und gehört nicht auf die Webseite.
+  const VORLAGE = 'aufstellungsliste.vorlage';
+  let vorlage = null;
+  function vorlageGemerkt() {
+    if (!vorlage) { try { vorlage = JSON.parse(localStorage.getItem(VORLAGE)); } catch { /* keine */ } }
+    return vorlage;
+  }
+  function waehleVorlage() {
+    return new Promise((fertig) => {
+      const f = el('input', { type: 'file', accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      f.oncancel = () => fertig(null);
+      f.onchange = async () => {
+        try {
+          const bytes = new Uint8Array(await f.files[0].arrayBuffer());
+          await W.erstelle(bytes, [], []); // prüft, ob sie passt
+          let s = '';
+          for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          vorlage = { name: f.files[0].name, daten: btoa(s) };
+          try { localStorage.setItem(VORLAGE, JSON.stringify(vorlage)); } catch { toast('Die Vorlage ist zu gross, um sie zu merken. Sie gilt nur bis zum Neuladen.'); }
+          fertig(vorlage);
+        } catch (x) {
+          dialog('Vorlage passt nicht', el('p', {}, x instanceof W.VorlageFehler ? x.message : 'Diese Datei konnte ich nicht lesen.'), [['Verstanden', '', 'haupt']]);
+          fertig(null);
+        }
+      };
+      f.click();
+    });
+  }
+
+  async function wordErstellen() {
+    let v = vorlageGemerkt();
+    if (!v) {
+      if (await dialog('Word-Vorlage wählen', el('p', {}, 'Wähle einmal eure Showinfo-Vorlage (.docx). Dieses Gerät merkt sie sich, sie wird nirgends hochgeladen.'), [['Datei wählen', 'ja', 'haupt'], ['Abbrechen', '']]) !== 'ja') return;
+      v = await waehleVorlage();
+      if (!v) return;
+      zeige();
+    }
+    const programm = modell.ablauf.map((e) => {
+      const ohne = e.stueck.art === 'ohne';
+      const paarStart = new Set();
+      if (e.plan.bloecke) e.plan.bloecke.reduce((p, n, i) => { if (i && i % 2 === 0) paarStart.add(p); return p + n; }, 0);
+      return {
+        name: e.stueck.name,
+        reihe: e.plan.reihe.map((x, i) => ({ name: x.name, blau: !ohne && x.stimme === 'a', neuesPaar: paarStart.has(i) })),
+        legende: ohne ? null : [e.stueck.la || 'Stimme A', e.stueck.lb || 'Stimme B'],
+      };
+    });
+    try {
+      const r = await W.erstelle(Uint8Array.from(atob(v.daten), (c) => c.charCodeAt(0)), programm, [...modell.stuecke.values()].map((s) => s.name));
+      const a = el('a', { href: URL.createObjectURL(new Blob([r.bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })), download: `Showinfo_${new Date().toLocaleDateString('sv-SE')}.docx` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      const ohneLeute = programm.filter((s) => !s.reihe.length).map((s) => s.name);
+      const hinweise = [
+        r.leer.length ? `${r.leer.join(', ')} steht in der Vorlage, aber nicht in der App, und bleibt leer.` : '',
+        r.neu.length ? `${r.neu.join(', ')} fehlt in der Vorlage. Ich habe es ergänzt, Dauer und Schlegel musst du eintragen.` : '',
+        ohneLeute.length ? `${[...new Set(ohneLeute)].join(', ')} hat noch keine Aufstellung.` : '',
+      ].filter(Boolean);
+      if (hinweise.length) dialog('Word-Dokument erstellt', el('div', {}, hinweise.map((t) => el('p', { style: 'margin-bottom:.5rem' }, t))), [['Verstanden', '', 'haupt']]);
+      else toast('Word-Dokument erstellt.');
+    } catch (x) {
+      dialog('Das hat nicht geklappt', el('p', {}, x instanceof W.VorlageFehler ? x.message : 'Das Word-Dokument konnte nicht erstellt werden. Wähle die Vorlage neu.'), [['Verstanden', '', 'haupt']]);
+    }
+  }
+
+  function sicherung() {
+    const a = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(Object.fromEntries(S.daten), null, 1)], { type: 'application/json' })), download: `aufstellung-sicherung-${new Date().toISOString().slice(0, 10)}.json` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function wiederherstellen() {
+    const f = el('input', { type: 'file', accept: '.json,application/json' });
+    f.onchange = async () => {
+      try {
+        const o = JSON.parse(await f.files[0].text());
+        const k = Object.keys(o);
+        if (!k.length || !k.every((x) => /^(person|da|stueck|stimme|ablauf|aend|opt)\/./.test(x))) throw 0;
+        if (await frage('Sicherung laden?', 'Alle jetzigen Daten werden durch die Sicherung ersetzt – für alle.', 'Ersetzen')) S.ersetze(o);
+      } catch { toast('Diese Datei ist keine gültige Sicherung.'); }
+    };
+    f.click();
+  }
+
+  // ------------------------------------------------------------------ Kopf
+
+  function zeigeKopf() {
+    $('reiter').replaceChildren(...[['aufstellung', 'Aufstellung'], ['stuecke', 'Stücke & Stimmen'], ['personen', 'Personen']].map(([id, t]) =>
+      knopf(t, () => { reiter = id; karten = null; zeige(); window.scrollTo(0, 0); }, { 'aria-current': reiter === id ? 'page' : null, 'data-fokus': `reiter-${id}` })));
+    const st = S.status;
+    const s = $('status');
+    s.className = st;
+    s.textContent = {
+      lokal: 'Nur auf diesem Gerät gespeichert', code: 'Nicht angemeldet', laden: 'Wird gespeichert …', ok: 'Mit Google Sheet synchron',
+      wartet: S.offen ? 'Keine Verbindung – Änderungen warten' : 'Keine Verbindung', leer: 'Google Sheet ist leer', einrichtung: 'Backend nicht fertig',
+    }[st];
+    const h = $('hinweis');
+    if (st === 'leer') {
+      h.replaceChildren(el('div', { class: 'zeile' }, 'Das Google Sheet ist verbunden, aber noch leer.',
+        knopf('Daten dieses Geräts hochladen', S.hochladen, { class: 'haupt', disabled: !S.daten.size })));
+    } else if (st === 'einrichtung') {
+      h.replaceChildren(el('div', {}, 'Im Apps Script ist noch kein TEAMCODE eingetragen (mindestens 8 Zeichen). Danach die Bereitstellung als neue Version veröffentlichen.'));
+    } else h.replaceChildren();
+  }
+
+  function zeigeAnmeldung() {
+    if ($('inhalt').querySelector('.anmeldung')) {
+      $('codefehler').textContent = S.codeFalsch ? 'Dieser Teamcode stimmt nicht.' : '';
+      return;
+    }
+    const feld = el('input', { type: 'password', id: 'teamcode', autocomplete: 'current-password', required: true });
+    $('inhalt').replaceChildren(el('form', { class: 'karte anmeldung', onsubmit: (ev) => { ev.preventDefault(); S.anmelden(feld.value); } },
+      el('h2', {}, 'Teamcode eingeben'), el('label', { for: 'teamcode' }, 'Den Code hat dir die Person gegeben, die die Liste betreut.'), feld,
+      el('p', { id: 'codefehler', class: 'gefahr', role: 'alert' }, S.codeFalsch ? 'Dieser Teamcode stimmt nicht.' : ''),
+      el('div', {}, el('button', { class: 'haupt' }, 'Öffnen'))));
+  }
+
+  // ------------------------------------------------------------------ Reiter «Aufstellung»
+
+  function baueKarte(e) {
+    const t = { id: e.id };
+    let warte;
+    const speichere = () => { clearTimeout(warte); warte = null; delete t.feld.dataset.tippt; S.setze({ [`aend/${e.id}`]: t.feld.value.trim() ? t.feld.value : null }); };
+    t.feld = el('textarea', { id: `aend-${e.id}`, 'data-fokus': `aend-${e.id}`, rows: 1, value: e.text, placeholder: 'Leer lassen = alles bleibt, wie es ist',
+      oninput: () => { t.feld.dataset.tippt = '1'; clearTimeout(warte); warte = setTimeout(speichere, 500); },
+      onblur: () => { if (warte) speichere(); } });
+    t.kopf = el('header');
+    t.meldungen = el('ul', { 'aria-live': 'polite' });
+    t.ergebnis = el('div', { class: 'ergebnis' });
+    t.wurzel = el('section', { class: 'karte' }, t.kopf,
+      el('div', { class: 'aend' }, el('label', { for: `aend-${e.id}` }, 'Gibt es eine Änderung?'), t.feld, t.meldungen), t.ergebnis);
+    return t;
+  }
+
+  function chip(e, x, nr) {
+    const weit = x.weg !== null && Math.abs(x.weg) > L.TOLERANZ + 1e-9;
+    const n = weit ? Math.round(Math.abs(x.weg)) : 0;
+    const zeichen = weit ? (x.weg < 0 ? `←${n}` : `${n}→`) : '';
+    return el('li', {}, knopf([el('small', {}, String(nr)), el('b', {}, x.name), el('small', { class: 'weg' }, zeichen)], () => personDialog(e, x.name), {
+      class: `chip ${e.stueck.art === 'ohne' ? 'ohne' : x.stimme}${e.bes.betroffen.has(x.name) ? ' geaendert' : ''}`, 'data-fokus': `chip-${e.id}-${x.name}`,
+      'aria-label': `Platz ${nr}: ${x.name}${e.stueck.art === 'ohne' ? '' : `, Stimme ${x.stimme.toUpperCase()}`}${weit ? `, ${n} Plätze nach ${x.weg < 0 ? 'links' : 'rechts'}` : ''}`,
+    }));
+  }
+
+  function fuelleKarte(t, e, i) {
+    const p = e.plan;
+    const st = e.stueck;
+    t.kopf.replaceChildren(el('span', { class: 'nr' }, `${i + 1}.`), el('h2', {}, st.name),
+      el('span', { class: 'leise' }, st.art === 'ohne' ? `${e.bes.a.length} ${e.bes.a.length === 1 ? 'Person' : 'Personen'}, keine Stimmen` : `${e.bes.a.length} A, ${e.bes.b.length} B`),
+      el('span', { class: 'zeile schub' },
+        knopf('↑', () => verschiebe(i, -1), { disabled: i === 0, 'aria-label': `${st.name} nach oben`, 'data-fokus': `hoch-${e.id}` }),
+        knopf('↓', () => verschiebe(i, 1), { disabled: i === modell.ablauf.length - 1, 'aria-label': `${st.name} nach unten`, 'data-fokus': `runter-${e.id}` }),
+        knopf('Entfernen', async () => { if (await frage('Aus dem Ablauf nehmen?', `${st.name} bleibt unter «Stücke & Stimmen» erhalten.`, 'Entfernen')) S.setze({ [`ablauf/${e.id}`]: null, [`aend/${e.id}`]: null }); }, { 'aria-label': `${st.name} aus dem Ablauf entfernen` })));
+    if (!t.feld.dataset.tippt && t.feld.value.trim() !== e.text.trim()) t.feld.value = e.text;
+    t.meldungen.replaceChildren(...e.bes.meldungen.map((m) => el('li', { class: m.ok ? null : 'nein' }, m.text)));
+
+    const r = p.reihe;
+    const spielt = new Set(r.map((x) => x.name));
+    const bank = modell.namen.filter((n) => !spielt.has(n) && modell.istDa(n));
+    let reihe;
+    if (p.bloecke) {
+      let k = 0;
+      const bloecke = p.bloecke.map((n) => el('ol', {}, r.slice(k, (k += n)).map((x, j) => chip(e, x, k - n + j + 1))));
+      const paare = [];
+      for (let j = 0; j < bloecke.length; j += 2) paare.push(el('div', { class: 'paar' }, bloecke.slice(j, j + 2)));
+      reihe = el('div', { class: 'reihe' }, paare);
+    } else reihe = el('ol', { class: `reihe${r.length <= 30 && r.every((x) => x.name.length <= 4) ? ' einzeilig' : ''}` }, r.map((x, j) => chip(e, x, j + 1)));
+
+    t.ergebnis.replaceChildren(...[
+      r.length ? el('div', {}, reihe, el('div', { class: 'enden' }, el('span', {}, 'links, gross'), el('span', {}, 'klein, rechts')))
+        : el('div', { class: 'meldung' }, st.stamm.size ? 'Von dieser Besetzung ist niemand anwesend. ' : 'Hier sind noch keine Stimmen eingetragen. ',
+          knopf('Stimmen eintragen', () => { stueckOffen = st.id; reiter = 'stuecke'; zeige(); window.scrollTo(0, 0); }, { class: 'textknopf' })),
+      p.problem && r.length ? el('p', { class: 'meldung' }, p.problem) : null,
+      e.bes.unbekannt.length ? el('p', { class: 'meldung' }, `${e.bes.unbekannt.join(', ')} steht in der Besetzung, fehlt aber in der Personenliste und wird nicht aufgestellt. `,
+        knopf('Klären', () => { reiter = 'personen'; zeige(); window.scrollTo(0, 0); }, { class: 'textknopf' })) : null,
+      el('div', { class: 'fuss leise' },
+        r.length && st.art !== 'ohne' ? [el('span', {}, el('i', { class: 'muster a' }), `A${st.la ? `: ${st.la}` : ''}`), el('span', {}, el('i', { class: 'muster b' }), `B${st.lb ? `: ${st.lb}` : ''}`)] : null,
+        p.gemeinsam ? el('span', {}, p.umgestellt ? `${p.umgestellt} von ${p.gemeinsam} stellen um` : 'Niemand muss umstellen') : null,
+        e.bes.betroffen.size ? knopf('Änderungen dauerhaft übernehmen', () => dauerhaft(e), { class: 'textknopf keindruck' }) : null),
+      bank.length ? el('details', { class: 'bank-box keindruck', open: t.bankOffen || null, ontoggle: (ev) => { t.bankOffen = ev.target.open; } }, el('summary', { class: 'leise' }, `Anwesend, spielt hier nicht (${bank.length})`),
+        el('div', { class: 'bank', style: 'margin-top:.5rem' }, bank.map((n) => knopf(n, () => personDialog(e, n), { 'data-fokus': `bank-${e.id}-${n}` })))) : null,
+    ].filter(Boolean));
+    t.ergebnis.style.cssText = 'display:grid;gap:.8rem;grid-template-columns:minmax(0,1fr)';
+  }
+
+  let anwesendOffen = false;
+
+  function baueWer() {
+    const t = {};
+    let warte;
+    const speichere = () => {
+      clearTimeout(warte); warte = null; delete t.feld.dataset.tippt;
+      const { dabei } = leseTeilnehmende(t.feld.value);
+      S.setze(Object.fromEntries(modell.namen.map((n) => [`da/${n}`, dabei.has(n) ? true : null])));
+      if (karten && karten.wer === t) fuelleWer(t);
+    };
+    t.feld = el('textarea', { id: 'wer-feld', 'data-fokus': 'wer-feld', rows: 2, placeholder: 'Initialen eingeben, z. B. SBe, MZw, JBi', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
+      oninput: () => { t.feld.dataset.tippt = '1'; clearTimeout(warte); warte = setTimeout(speichere, 500); },
+      onblur: () => { if (warte) speichere(); } });
+    t.rest = el('div', { class: 'wer-rest' });
+    t.wurzel = el('section', { class: 'karte keindruck wer' }, el('label', { for: 'wer-feld' }, 'Wer ist am Auftritt dabei?'), t.feld, t.rest);
+    return t;
+  }
+
+  function fuelleWer(t) {
+    const m = modell;
+    const dabei = m.namen.filter(m.istDa);
+    // Feld nur neu schreiben, wenn sich die Anwesenden anderswo geändert haben (Antippen, andere Geräte).
+    if (!t.feld.dataset.tippt) {
+      const imFeld = leseTeilnehmende(t.feld.value).dabei;
+      if (imFeld.size !== dabei.length || dabei.some((n) => !imFeld.has(n))) t.feld.value = dabei.join(', ');
+    }
+    const { fremd } = leseTeilnehmende(t.feld.value);
+    t.rest.replaceChildren(...[
+      el('p', { class: dabei.length ? null : 'leise', role: 'status' }, dabei.length ? `${dabei.length} ${dabei.length === 1 ? 'Person' : 'Personen'} dabei` : 'Sobald du Initialen eingibst, erscheint die Aufstellung.'),
+      fremd.length ? el('p', { class: 'meldung' }, `Kenne ich nicht: ${fremd.join(', ')}. Schreibweise prüfen oder unter «Personen» erfassen.`) : null,
+      el('details', { open: anwesendOffen || null, ontoggle: (ev) => { anwesendOffen = ev.target.open; } },
+        el('summary', { 'data-fokus': 'anwesend' }, 'Oder aus der Liste antippen'),
+        el('div', { class: 'wahl', style: 'margin:.8rem 0' }, m.namen.map((n) => knopf(n, () => S.setze({ [`da/${n}`]: m.istDa(n) ? null : true }), { 'aria-pressed': String(m.istDa(n)), 'data-fokus': `da-${n}` }))),
+        el('div', { class: 'zeile' },
+          knopf('Alle', () => S.setze(Object.fromEntries(m.namen.map((n) => [`da/${n}`, true])))),
+          knopf('Niemand', () => S.setze(Object.fromEntries(m.namen.map((n) => [`da/${n}`, null])))))),
+    ].filter(Boolean));
+  }
+
+  function zeigeAufstellung() {
+    const m = modell;
+    const signatur = m.ablauf.map((e) => `${e.id}:${e.s}`).join();
+    if (!karten || karten.signatur !== signatur || !$('oben')) {
+      karten = { signatur, wer: baueWer(), teile: m.ablauf.map(baueKarte) };
+      $('inhalt').replaceChildren(karten.wer.wurzel, el('div', { id: 'oben', class: 'keindruck karte' }), ...karten.teile.map((t) => t.wurzel), el('div', { id: 'unten', class: 'keindruck zeile' }));
+    }
+    const dabei = m.namen.filter(m.istDa);
+    fuelleWer(karten.wer);
+    // Ohne Anwesende gibt es nichts aufzustellen: nur nach den Initialen fragen.
+    const leer = m.namen.length > 0 && m.ablauf.length > 0 && !dabei.length;
+    $('oben').hidden = leer;
+    $('unten').hidden = leer;
+    karten.teile.forEach((t) => { t.wurzel.hidden = leer; });
+    const ohneGroesse = dabei.filter((n) => !m.personen.get(n));
+    const regler = el('input', { type: 'range', min: 0, max: 100, step: 5, value: m.gewicht, 'aria-label': 'Gewichtung: wenig umstellen bis nach Grösse', 'data-fokus': 'regler',
+      onchange: (ev) => S.setze({ 'opt/gewicht': Number(ev.target.value) }) });
+    $('oben').replaceChildren(
+      el('div', { class: 'regler' }, el('span', {}, 'Wenig umstellen'), regler, el('span', {}, 'Nach Grösse')),
+      ohneGroesse.length ? el('p', { class: 'leise' }, `Ohne Grösse und darum frei eingeteilt: ${ohneGroesse.join(', ')}. `, knopf('Grössen eintragen', () => { reiter = 'personen'; zeige(); }, { class: 'textknopf' })) : '',
+      el('p', { class: 'leise' }, 'Bei jedem Stück kannst du Änderungen hinschreiben, z. B. «SBe b», «MZw raus», «SBe tauscht mit MZw», «XYz statt SBe» oder für jemand Neues «XYz a 175». Oder eine Person in der Reihe antippen. ←3 heisst: 3 Plätze weiter links als im Stück davor.'),
+      el('div', { class: 'zeile' }, knopf('Word-Dokument erstellen', wordErstellen, { class: 'haupt' }), knopf('Drucken', () => window.print()), knopf('Als Text kopieren', kopieren), knopf('Neuer Auftritt …', neuerAuftritt)),
+      vorlageGemerkt() ? el('p', { class: 'leise' }, `Word-Vorlage: ${vorlageGemerkt().name} `, knopf('Andere Vorlage wählen', async () => { if (await waehleVorlage()) zeige(); }, { class: 'textknopf' })) : '');
+
+    m.ablauf.forEach((e, i) => fuelleKarte(karten.teile[i], e, i));
+
+    const wahl = el('select', { 'aria-label': 'Stück', 'data-fokus': 'stueckwahl' }, [...m.stuecke.values()].sort((x, y) => vergleiche(x.name, y.name)).map((s) => el('option', { value: s.id }, s.name)));
+    $('unten').replaceChildren(...(m.ablauf.length ? [] : [el('p', { style: 'width:100%' }, 'Der Ablauf ist noch leer. Erfasse zuerst unter «Personen», wer mitspielt, und lege dann ein Stück an.')]), ...(m.stuecke.size ? [wahl, knopf('Zum Ablauf hinzufügen', () => S.setze({ [`ablauf/${neueId()}`]: { s: wahl.value, pos: naechstePos() } }))] : []),
+      knopf('Neues Stück …', neuesStueck));
+  }
+
+  // ------------------------------------------------------------------ Reiter «Stücke & Stimmen»
+
+  async function neuesStueck() {
+    const name = el('input', { type: 'text', required: true, maxlength: 80, id: 'neu-name' });
+    const r = await dialog('Neues Stück', el('div', {}, el('label', { for: 'neu-name' }, 'Name'), name), [['Anlegen', 'ja', 'haupt']]);
+    if (r !== 'ja' || !name.value.trim()) return;
+    const id = neueId();
+    stueckOffen = id;
+    reiter = 'stuecke';
+    S.setze({ [`stueck/${id}`]: { name: name.value.trim(), art: 'wechsel', la: '', lb: '' }, [`ablauf/${id}`]: { s: id, pos: naechstePos() } });
+    window.scrollTo(0, 0);
+  }
+
+  function zeigeStuecke() {
+    const m = modell;
+    const alle = [...m.stuecke.values()].sort((x, y) => vergleiche(x.name, y.name));
+    const s = m.stuecke.get(stueckOffen) || (m.ablauf[0] && m.ablauf[0].stueck) || alle[0];
+    stueckOffen = s ? s.id : null;
+    const auswahl = el('div', { class: 'wahl' }, alle.map((x) => knopf(x.name, () => { stueckOffen = x.id; zeige(); }, { 'aria-pressed': String(x === s), 'data-fokus': `stueck-${x.id}` })), knopf('+ Neues Stück', neuesStueck));
+    if (!s) { $('inhalt').replaceChildren(auswahl, el('p', { class: 'leise' }, 'Noch keine Stücke. Lege das erste an.')); return; }
+
+    const setzeFeld = (feld) => (ev) => {
+      const wert = ev.target.value.trim();
+      if (feld === 'name' && !wert) { ev.target.value = s.name; return; }
+      S.setze({ [`stueck/${s.id}`]: { name: s.name, art: s.art, la: s.la, lb: s.lb, [feld]: wert } });
+    };
+    const text = (titel, feld, platzhalter) => el('label', {}, titel, el('input', { type: 'text', value: s[feld], placeholder: platzhalter, maxlength: 80, onchange: setzeFeld(feld), 'data-fokus': `feld-${feld}` }));
+    const art = el('select', { onchange: setzeFeld('art'), 'data-fokus': 'feld-art' }, el('option', { value: 'wechsel' }, 'Abwechselnd a b a b'), el('option', { value: 'bloecke' }, 'Blöcke zu 2–4, paarweise gleich gross'), el('option', { value: 'ohne' }, 'Keine Stimmen, nur nach Grösse'));
+    art.value = s.art;
+    const andere = alle.filter((x) => x !== s && x.stamm.size);
+    const vorlage = el('select', { 'aria-label': 'Besetzung kopieren von', 'data-fokus': 'vorlage' }, andere.map((x) => el('option', { value: x.id }, x.name)));
+    const zahl = (v) => [...s.stamm].filter(([n, x]) => x === v && m.personen.has(n)).length;
+
+    $('inhalt').replaceChildren(auswahl, el('section', { class: 'karte' },
+      el('div', { class: 'felder' }, text('Name', 'name'), el('label', {}, 'Aufstellung', art), text('Notiz zu Stimme A', 'la', 'z. B. zuerst rüber'), text('Notiz zu Stimme B', 'lb', 'z. B. danach rüber')),
+      el('p', {}, el('b', {}, 'Normale Besetzung: '), s.art === 'ohne' ? `${zahl('a') + zahl('b')} Personen` : `${zahl('a')} A, ${zahl('b')} B`),
+      el('p', { class: 'leise' }, 'Gilt für alle Auftritte. Änderungen nur für einen Auftritt gehören zum Stück unter «Aufstellung».'),
+      m.namen.length ? null : el('p', { class: 'meldung' }, 'Erfasse zuerst unter «Personen», wer mitspielt.'),
+      el('div', { class: 'stimmen' }, m.namen.map((n) => {
+        const v = s.stamm.get(n) || null;
+        const seg = (wert, zeichen, titel) => knopf(zeichen, () => S.setze({ [`stimme/${s.id}/${n}`]: wert }), { class: wert, 'aria-pressed': String(v === wert), 'aria-label': `${n}: ${titel}`, 'data-fokus': `seg-${n}-${wert}` });
+        return el('div', {}, el('span', {}, n), el('span', { class: 'seg' },
+          ...(s.art === 'ohne' ? [seg(v || 'a', 'spielt', 'spielt mit')] : [seg('a', 'A', 'Stimme A'), seg('b', 'B', 'Stimme B')]), seg(null, '–', 'spielt nicht')));
+      })),
+      el('div', { class: 'zeile' },
+        andere.length ? [vorlage, knopf('Besetzung kopieren', async () => {
+          const q = m.stuecke.get(vorlage.value);
+          if (s.stamm.size && !await frage('Besetzung ersetzen?', `Die Stimmen von ${s.name} werden durch jene von ${q.name} ersetzt.`, 'Ersetzen')) return;
+          const o = {};
+          for (const n of s.stamm.keys()) o[`stimme/${s.id}/${n}`] = null;
+          for (const [n, v] of q.stamm) o[`stimme/${s.id}/${n}`] = v;
+          S.setze(o);
+        })] : null,
+        knopf('Stück löschen', async () => {
+          if (!await frage('Stück löschen?', `${s.name} wird mitsamt Besetzung gelöscht, für alle.`, 'Löschen')) return;
+          const weg = m.ablauf.filter((e) => e.s === s.id).flatMap((e) => [`ablauf/${e.id}`, `aend/${e.id}`]);
+          S.setze(Object.fromEntries([`stueck/${s.id}`, ...weg, ...[...S.daten.keys()].filter((k) => k.startsWith(`stimme/${s.id}/`))].map((k) => [k, null])));
+        }, { class: 'gefahr schub' }))));
+  }
+
+  // ------------------------------------------------------------------ Reiter «Personen»
+
+  function zeigePersonen() {
+    const m = modell;
+    const groesse = (roh) => { const n = Math.round(Number(roh)); return n >= 80 && n <= 230 ? n : null; };
+    const unbekannt = new Map();
+    for (const s of m.stuecke.values()) for (const n of s.stamm.keys()) if (!m.personen.has(n)) unbekannt.set(n, [...(unbekannt.get(n) || []), s.name]);
+
+    const name = el('input', { type: 'text', placeholder: 'Name oder Kürzel', 'aria-label': 'Name', maxlength: 40, 'data-fokus': 'neu-person' });
+    const h = el('input', { type: 'number', placeholder: 'cm', 'aria-label': 'Grösse in cm', min: 80, max: 230, style: 'width:6rem', 'data-fokus': 'neu-groesse' });
+    const anlegen = (ev) => {
+      ev.preventDefault();
+      const n = putzeName(name.value);
+      const f = nameUngueltig(n);
+      if (f) { toast(f); return; }
+      const wert = groesse(h.value);
+      name.value = '';
+      h.value = '';
+      S.setze({ [`person/${n}`]: { h: wert } });
+      toast(`${n} erfasst. Stimmen unter «Stücke & Stimmen» eintragen.`);
+    };
+
+    $('inhalt').replaceChildren(
+      ...[...unbekannt].map(([n, wo]) => {
+        const ziel = el('select', { 'aria-label': `${n} ersetzen durch`, 'data-fokus': `ziel-${n}` }, m.namen.map((x) => el('option', { value: x }, x)));
+        return el('div', { class: 'meldung zeile' }, `${n} spielt laut Besetzung in ${wo.join(', ')}, ist aber nicht in der Personenliste.`,
+          knopf(`${n} anlegen`, () => S.setze({ [`person/${n}`]: { h: null } })), 'oder ist ein Tippfehler für', ziel, knopf('Ersetzen', () => S.setze(ersetzePerson(n, ziel.value))));
+      }),
+      el('section', { class: 'karte' },
+        el('form', { class: 'zeile', onsubmit: anlegen }, name, h, el('button', { class: 'haupt' }, 'Person hinzufügen')),
+        el('div', { class: 'personen' }, m.namen.map((n) => el('div', {}, el('strong', {}, n),
+          el('input', { type: 'number', min: 80, max: 230, value: m.personen.get(n) || '', placeholder: 'cm?', class: m.personen.get(n) ? null : 'fehlt', 'aria-label': `Grösse von ${n} in cm`, 'data-fokus': `h-${n}`,
+            onchange: (ev) => {
+              const g = groesse(ev.target.value);
+              if (ev.target.value && !g) { toast('Bitte eine Grösse zwischen 80 und 230 cm eingeben.'); ev.target.value = m.personen.get(n) || ''; return; }
+              S.setze({ [`person/${n}`]: { h: g } });
+            } }),
+          knopf('Umbenennen', async () => {
+            const feld = el('input', { type: 'text', value: n, 'aria-label': 'Neuer Name', maxlength: 40 });
+            if (await dialog(`${n} umbenennen`, feld, [['Umbenennen', 'ja', 'haupt']]) !== 'ja') return;
+            const neu = putzeName(feld.value);
+            if (neu === n) return;
+            const f = nameUngueltig(neu, n);
+            if (f) { toast(f); return; }
+            S.setze({ ...ersetzePerson(n, neu), [`person/${n}`]: null, [`person/${neu}`]: { h: m.personen.get(n) }, [`da/${n}`]: null, [`da/${neu}`]: m.istDa(n) ? true : null });
+          }, { 'aria-label': `${n} umbenennen` }),
+          knopf('Löschen', async () => {
+            if (!await frage(`${n} löschen?`, 'Die Person verschwindet aus allen Stücken, für alle. Fehlt sie nur heute, lass sie unter «Aufstellung» einfach weg.', 'Löschen')) return;
+            S.setze(Object.fromEntries([`person/${n}`, `da/${n}`, ...[...m.stuecke.keys()].map((id) => `stimme/${id}/${n}`)].map((k) => [k, null])));
+          }, { class: 'gefahr', 'aria-label': `${n} löschen` }))))),
+      el('div', { class: 'zeile' }, knopf('Sicherung herunterladen', sicherung), knopf('Sicherung laden …', wiederherstellen)));
+  }
+
+  // ------------------------------------------------------------------ Anzeigen
+
+  function zeige() {
+    // Wer gerade tippt, behält Fokus und Eingabe, auch wenn Änderungen von anderen eintreffen.
+    const aktiv = document.activeElement;
+    const schluessel = aktiv && aktiv.dataset ? aktiv.dataset.fokus : null;
+    const wert = schluessel && (/^(INPUT|SELECT)$/.test(aktiv.tagName) || aktiv.dataset.tippt) ? aktiv.value : null;
+    const cursor = aktiv && aktiv.tagName === 'TEXTAREA' ? aktiv.selectionStart : null;
+
+    zeigeKopf();
+    if (S.status === 'code') { karten = null; zeigeAnmeldung(); return; }
+    berechne();
+    if (reiter === 'aufstellung') zeigeAufstellung();
+    else { karten = null; (reiter === 'stuecke' ? zeigeStuecke : zeigePersonen)(); }
+
+    if (schluessel && !document.contains(aktiv)) {
+      const neu = document.querySelector(`[data-fokus="${CSS.escape(schluessel)}"]`);
+      if (neu) {
+        neu.focus({ preventScroll: true });
+        if (wert !== null && neu.value !== wert) {
+          // Halb Getipptes übernehmen; der Browser meldet dafür von sich aus kein «change» mehr.
+          neu.value = wert;
+          if (neu.tagName === 'TEXTAREA') neu.dispatchEvent(new Event('input'));
+          else neu.addEventListener('blur', () => neu.dispatchEvent(new Event('change')), { once: true });
+        }
+        if (cursor !== null) neu.setSelectionRange(cursor, cursor);
+      }
+    }
+  }
+
+  S.start((datenAnders) => {
+    const anmeldung = !!document.querySelector('.anmeldung');
+    if (datenAnders || S.status === 'code' || anmeldung) zeige();
+    else zeigeKopf();
+  }, ausStartdaten());
+  zeige();
+})();
